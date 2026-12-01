@@ -222,7 +222,9 @@ public class Axis extends Artist implements Cloneable {
         this.drawTickLine = axis.isDrawTickLine();
         this.insideTick = axis.isInsideTick();
         this.inverse = axis.isInverse();
-        this.label.setColor(axis.getLabelColor());
+        if (this.label != null) {
+            this.label.setColor(axis.getLabelColor());
+        }
         this.lineWidth = axis.getLineWidth();
         this.lineStyle = axis.getLineStyle();
         //this.setLineStroke(axis.getLineStroke());

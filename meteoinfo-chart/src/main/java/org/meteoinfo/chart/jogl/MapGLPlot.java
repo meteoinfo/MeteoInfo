@@ -34,6 +34,8 @@ public class MapGLPlot extends Axes {
      */
     public MapGLPlot(ProjectionInfo projInfo) {
         super();
+        //A projected map must keep its shape: no stretch-to-fill by default.
+        this.stretchToFill = false;
         this.gridLine = new MapGridLine3D();
         this.projInfo = projInfo;
         updateExtent();

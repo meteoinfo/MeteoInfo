@@ -94,17 +94,22 @@ class Axes(object):
             position = args[0]
         else:
             position = kwargs.pop('position', None)
+        position_specified = position is not None
         outerposition = kwargs.pop('outerposition', None)
         if position is None:
             position = [0.13, 0.11, 0.71, 0.815]
-            #position = [0, 0, 1, 1]
+            if outerposition is None:
+                # MATLAB default: the outer box fills the figure and the
+                # plot box is derived from it after removing labels/titles.
+                outerposition = [0, 0, 1, 1]
             self.active_outerposition(True)
         else:
             self.active_outerposition(False)
         self.position = position
         if not outerposition is None:
             self.outerposition = outerposition
-            self.active_outerposition(True)
+            if not position_specified:
+                self.active_outerposition(True)
         facecolor = kwargs.pop('facecolor', None)
         if not facecolor is None:
             facecolor = plotutil.getcolor(facecolor)
@@ -127,6 +132,11 @@ class Axes(object):
         orthographic = kwargs.pop('orthographic', None)
         if not orthographic is None:
             self._axes.setOrthographic(orthographic)
+        stretch_to_fill = kwargs.pop('stretch_to_fill', None)
+        if stretch_to_fill is None:
+            stretch_to_fill = kwargs.pop('stretch', None)
+        if not stretch_to_fill is None:
+            self._axes.setStretchToFill(stretch_to_fill)
         rotation = kwargs.pop('rotation', None)
         if not rotation is None:
             self._axes.setAngleY(rotation)
@@ -534,7 +544,10 @@ class Axes(object):
             font = Font(fontname, Font.BOLD, fontsize)
         else:
             font = Font(fontname, Font.PLAIN, fontsize)
-        color = kwargs.pop('color', axis.getTickLabelColor())
+        color = kwargs.pop('color', None)
+        explicit_color = color is not None
+        if color is None:
+            color = axis.getTickLabelColor()
         c = plotutil.getcolor(color)
         angle = kwargs.pop('rotation', 0)
         if angle == 'vertical':
@@ -542,10 +555,14 @@ class Axes(object):
         axis.setTickLabelFont(font)
         axis.setTickLabelColor(c)
         axis.setTickLabelAngle(angle)
+        if explicit_color:
+            axis.setTickColor(c)
         if not axis_t is None:
             axis_t.setTickLabelFont(font)
             axis_t.setTickLabelColor(c)
             axis_t.setTickLabelAngle(angle)
+            if explicit_color:
+                axis_t.setTickColor(c)
         self.stale = True
 
     def get_yticklabels(self):
@@ -587,7 +604,10 @@ class Axes(object):
             font = Font(fontname, Font.BOLD, fontsize)
         else:
             font = Font(fontname, Font.PLAIN, fontsize)
-        color = kwargs.pop('color', axis.getTickLabelColor())
+        color = kwargs.pop('color', None)
+        explicit_color = color is not None
+        if color is None:
+            color = axis.getTickLabelColor()
         c = plotutil.getcolor(color)
         angle = kwargs.pop('rotation', 0)
         if angle == 'vertical':
@@ -595,10 +615,14 @@ class Axes(object):
         axis.setTickLabelFont(font)
         axis.setTickLabelColor(c)
         axis.setTickLabelAngle(angle)
+        if explicit_color:
+            axis.setTickColor(c)
         if not axis_r is None:
             axis_r.setTickLabelFont(font)
             axis_r.setTickLabelColor(c)
             axis_r.setTickLabelAngle(angle)
+            if explicit_color:
+                axis_r.setTickColor(c)
         self.stale = True
 
     def set_xaxis_type(self, axistype, timetickformat=None):
@@ -723,6 +747,9 @@ class Axes(object):
             'image'  'scaled' with axis limits equal to data limits.
             'square' Square plot; similar to 'scaled', but initially forcing
                      ``xmax-xmin == ymax-ymin``.
+            'vis3d'  Freeze the 3D box aspect while rotating (MATLAB
+                     ``axis vis3d``); this disables stretch-to-fill.
+            'normal' Restore the default stretch-to-fill behaviour of 3D axes.
             ======== ==========================================================
 
         Returns
@@ -742,9 +769,15 @@ class Axes(object):
                 self.set_axis_off()
             elif arg in ['auto', 'equal']:
                 self.set_aspect(arg)
+            elif arg == 'vis3d':
+                #MATLAB axis vis3d: freeze the box aspect while rotating
+                self.set_stretch_to_fill(False)
+            elif arg in ['normal', 'stretch']:
+                #MATLAB default: stretch the 3D box to fill the axes area
+                self.set_stretch_to_fill(True)
             else:
                 raise ValueError("Unrecognized string {} to axis; "
-                                 "try 'on' or 'off'".format(arg))
+                                 "try 'on', 'off', 'equal' or 'vis3d'".format(arg))
         else:
             if arg is not None:
                 if len(arg) == 4:
@@ -5964,6 +5997,41 @@ class Axes(object):
         :param orthographic: (*bool*) Orthographic or not.
         """
         self._axes.setOrthographic(orthographic)
+
+    @property
+    def stretch_to_fill(self):
+        """Get or set stretch-to-fill for 3D axes.
+
+        When ``True`` (the default) the projected 3D box fills the axes area and
+        its aspect is recalculated while the camera rotates, like the MATLAB
+        stretch-to-fill behaviour. When ``False`` the box keeps a fixed,
+        aspect-preserving shape while rotating, like MATLAB ``axis vis3d``.
+        """
+        return self._axes.isStretchToFill()
+
+    @stretch_to_fill.setter
+    def stretch_to_fill(self, val):
+        self._axes.setStretchToFill(val)
+        self.stale = True
+
+    def get_stretch_to_fill(self):
+        """
+        Get stretch-to-fill for 3D axes.
+
+        :return: (*bool*) Stretch to fill or not.
+        """
+        return self._axes.isStretchToFill()
+
+    def set_stretch_to_fill(self, stretch_to_fill):
+        """
+        Set stretch-to-fill for 3D axes.
+
+        :param stretch_to_fill: (*bool*) Stretch the 3D box to fill the axes
+            area (MATLAB stretch-to-fill) or keep a fixed aspect like MATLAB
+            ``axis vis3d``.
+        """
+        self._axes.setStretchToFill(stretch_to_fill)
+        self.stale = True
 
     @property
     def distance(self):

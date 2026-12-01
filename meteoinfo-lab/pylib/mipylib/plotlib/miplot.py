@@ -7,7 +7,7 @@
 # -----------------------------------------------------
 
 from javax.swing import WindowConstants
-from org.meteoinfo.chart import Location
+from org.meteoinfo.chart import Location, GLChartPanel
 from org.meteoinfo.chart.form import ChartForm
 from org.meteoinfo.chart.jogl import JOGLUtil
 from org.meteoinfo.chart.plot import Plot2D, Plot3D
@@ -26,8 +26,8 @@ import plotutil
 from ._axes import Axes, MapAxes, EarthAxes
 from ._axes3d import Axes3D
 from ._axes2d import PolarAxes2D
+from ._figure2d import Figure2D
 from ._figure import Figure
-from ._glfigure import GLFigure
 from ._mapaxes import MapAxes2D
 import docstring
 
@@ -50,7 +50,7 @@ __all__ = [
     'pie', 'plot', 'plot3', 'plotm', 'quiver', 'quiver3', 'quiverkey', 'quiverm', 'readlegend',
     'right_title', 'refresh', 'savefig', 'savefig_jpeg', 'scatter', 'scatter3', 'scatterm', 'semilogx',
     'semilogy', 'show', 'slice3', 'stationmodel', 'stem', 'stem3', 'step', 'streamplot', 'streamplot3',
-    'streamplotm', 'streamslice', 'subplot', 'subplots', 'suptitle', 'supxlabel', 'supylabel', 'surf',
+    'streamplotm', 'streamslice', 'stretch_to_fill', 'subplot', 'subplots', 'suptitle', 'supxlabel', 'supylabel', 'surf',
     'surfc', 'taylor_diagram', 'text', 'text3', 'title', 'trisurf', 'twinx', 'twiny', 'view', 'violinplot',
     'volumeplot', 'weatherspec', 'xaxis', 'xlabel', 'xlim', 'xinverted', 'xreverse', 'xscale', 'xticks', 'yaxis', 'ylabel',
     'ylim', 'yinverted', 'yreverse', 'yscale', 'yticks', 'zaxis', 'zlabel', 'zlim', 'zticks', 'interactive', 'set_interactive'
@@ -644,9 +644,9 @@ def figure(opengl=True, facecolor='w', figsize=None, newfig=True, **kwargs):
     """
     global g_figure
     if opengl:
-        g_figure = GLFigure(figsize, facecolor=facecolor, **kwargs)
-    else:
         g_figure = Figure(figsize, facecolor=facecolor, **kwargs)
+    else:
+        g_figure = Figure2D(figsize, facecolor=facecolor, **kwargs)
 
     g_figure.interactive = migl.interactive
     if not batchmode:
@@ -663,7 +663,7 @@ def glfigure(bgcolor='w', newfig=True, **kwargs):
     :param newfig: (*boolean*) Optional, if creates a new figure. Default is ``True`` .
     """
     global g_figure
-    g_figure = GLFigure(**kwargs)
+    g_figure = Figure(**kwargs)
     if batchmode:
         pass
     else:
@@ -684,8 +684,13 @@ def get_figure():
 def show(newfig=True):
     if migl.milapp is None:
         if not batchmode:
-            form = ChartForm(g_figure)
-            g_figure.paintGraphics()
+            if isinstance(g_figure, Figure):
+                panel = GLChartPanel(g_figure, g_figure.width, g_figure.height)
+                g_figure._set_panel(panel)
+            else:
+                panel = g_figure
+            form = ChartForm(panel)
+            panel.paintGraphics()
             form.setSize(600, 500)
             form.setLocationRelativeTo(None)
             form.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE)
@@ -693,12 +698,22 @@ def show(newfig=True):
     else:
         figureDock = migl.milapp.getFigureDock()
         if newfig:
-            figureDock.addFigure(g_figure)
+            try:
+                panel = figureDock.addFigure(g_figure)
+            except TypeError:
+                panel = GLChartPanel(g_figure, g_figure.width, g_figure.height)
+                figureDock.addFigure(panel)
         else:
             if figureDock.getCurrentFigure() is None:
-                figureDock.addFigure(g_figure)
+                try:
+                    panel = figureDock.addFigure(g_figure)
+                except TypeError:
+                    panel = GLChartPanel(g_figure, g_figure.width, g_figure.height)
+                    figureDock.addFigure(panel)
             else:
-                figureDock.setCurrentFigure(g_figure)
+                panel = figureDock.getCurrentFigure()
+        if isinstance(g_figure, Figure) and panel is not None:
+            g_figure._set_panel(panel)
 
 
 # Set figure background color
@@ -913,6 +928,10 @@ def axes3d(*args, **kwargs):
     :param opengl: (*bool*) Using opengl backend or not. Default is ``True``.
     :param orthographic: (*bool*) Using orthographic or perspective view. Default is
         ``True``.
+    :param stretch_to_fill: (*bool*) Stretch the 3D box to fill the axes area and
+        recalculate its aspect while the camera rotates (MATLAB
+        stretch-to-fill), or keep a fixed aspect like MATLAB ``axis vis3d``.
+        Default is ``True``.
     :param aspect: (*str*) ['equal' | 'xy_equal' | None]. Default is ``None``.
     :param bgcolor: (*color*) Background color. Default is white.
     :param fgcolor: (*color*) Foreground color. Default is black.
@@ -1093,6 +1112,28 @@ def antialias(b=None):
     g_figure.antialias = b
 
 
+def stretch_to_fill(b=None):
+    """
+    Set 3D axes stretch-to-fill mode or not.
+
+    When ``True`` (the default) the projected 3D box fills the axes area and
+    its aspect is recalculated while the camera rotates, like the MATLAB
+    stretch-to-fill behaviour. When ``False`` the box keeps a fixed,
+    aspect-preserving shape while rotating, like MATLAB ``axis vis3d``.
+
+    :param b: (*boolean*) Stretch to fill or not. Default is ``None``, means
+        the opposite with current status.
+    """
+    global g_axes
+    if g_axes is None or not hasattr(g_axes, 'stretch_to_fill'):
+        g_axes = axes3d()
+
+    if b is None:
+        b = not g_axes.stretch_to_fill
+    g_axes.stretch_to_fill = b
+    draw_if_interactive()
+
+
 def savefig(fname, width=None, height=None, dpi=None, sleep=None):
     """
     Save the current figure.
@@ -1110,7 +1151,7 @@ def savefig(fname, width=None, height=None, dpi=None, sleep=None):
     global g_axes
     global g_figure
 
-    if batchmode and isinstance(g_axes, Axes):
+    if batchmode and not g_figure is None:
         if width is None:
             width = g_figure.getWidth() if not g_figure is None else 600
         if height is None:
@@ -1244,21 +1285,38 @@ def title(label, loc='center', **kwargs):
     return r
 
 
-@_copy_docstring_and_deprecators(Figure.set_title)
+@_copy_docstring_and_deprecators(Figure2D.set_title)
 def suptitle(label, **kwargs):
     r = g_figure.set_title(label, **kwargs)
+    # Reserve a top band for the figure title so the axes titles below it do
+    # not overlap the super title.
+    try:
+        nlines = len(r.getTexts())
+        fsize = r.getFont().getSize()
+    except:
+        nlines = 1
+        fsize = 14
+    fh = g_figure.getHeight() if g_figure.getHeight() > 0 else 600
+    reserve = min(0.25, (fsize * 1.5 * nlines + 12) / float(fh))
+    # Compress the whole subplot grid below the reserved band
+    scale = 1. - reserve
+    for ax in g_figure.axes:
+        op = ax.outerposition
+        if op is None:
+            continue
+        ax.outerposition = [op[0], op[1] * scale, op[2], op[3] * scale]
     draw_if_interactive()
     return r
 
 
-@_copy_docstring_and_deprecators(Figure.set_xlabel)
+@_copy_docstring_and_deprecators(Figure2D.set_xlabel)
 def supxlabel(label, **kwargs):
     r = g_figure.set_xlabel(label, **kwargs)
     draw_if_interactive()
     return r
 
 
-@_copy_docstring_and_deprecators(Figure.set_ylabel)
+@_copy_docstring_and_deprecators(Figure2D.set_ylabel)
 def supylabel(label, **kwargs):
     r = g_figure.set_ylabel(label, **kwargs)
     draw_if_interactive()

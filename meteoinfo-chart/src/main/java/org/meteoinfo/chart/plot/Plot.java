@@ -66,6 +66,7 @@ public abstract class Plot extends Artist {
     public int rowIndex = 0;
 
     private boolean outerPosActive = true;
+    private boolean outerPositionSet = false;
     private boolean sameShrink = false;      
     
     //units - normalized or pixels
@@ -103,6 +104,15 @@ public abstract class Plot extends Artist {
      */
     public boolean isOuterPosActive(){
         return this.outerPosActive;
+    }
+
+    /**
+     * Whether an explicit outer position has been assigned.
+     *
+     * @return Boolean
+     */
+    public boolean isOuterPositionSet() {
+        return this.outerPositionSet;
     }
     
     /**
@@ -220,6 +230,7 @@ public abstract class Plot extends Artist {
      */
     public void setOuterPosition(Rectangle2D value){
         this.outerPosition = value;
+        this.outerPositionSet = true;
     }
     
     /**
@@ -231,6 +242,7 @@ public abstract class Plot extends Artist {
      */
     public void setOuterPosition(double xmin, double ymin, double width, double height){
         this.outerPosition = new Rectangle2D.Double(xmin, ymin, width, height);
+        this.outerPositionSet = true;
     }
     
     /**
@@ -238,8 +250,9 @@ public abstract class Plot extends Artist {
      * @param pos Outer position list
      */
     public void setOuterPosition(List<Number> pos){
-        this.position = new Rectangle2D.Double(pos.get(0).doubleValue(), pos.get(1).doubleValue(), 
+        this.outerPosition = new Rectangle2D.Double(pos.get(0).doubleValue(), pos.get(1).doubleValue(),
             pos.get(2).doubleValue(), pos.get(3).doubleValue());
+        this.outerPositionSet = true;
     }
     
     /**
@@ -376,6 +389,19 @@ public abstract class Plot extends Artist {
      * @return Position area
      */
     public Rectangle2D getPositionArea(Rectangle2D area) {
+        if (this.outerPosActive && this.outerPositionSet) {
+            // MATLAB semantics: outer position is the fixed rectangle and the
+            // position (plot box) is obtained by removing the tight inset.
+            Rectangle2D outer = this.getOuterPositionArea(area);
+            double left = this.tightInset.getLeft();
+            double right = this.tightInset.getRight();
+            double top = this.tightInset.getTop();
+            double bottom = this.tightInset.getBottom();
+            double w = Math.max(1.0, outer.getWidth() - left - right);
+            double h = Math.max(1.0, outer.getHeight() - top - bottom);
+            return new Rectangle2D.Double(outer.getX() + left,
+                    outer.getY() + top, w, h);
+        }
         if (this.units == AxesUnits.NORMALIZED) {
             double x = area.getWidth() * this.getPosition().getX() + area.getX();
             double y = area.getHeight() * (1 - this.getPosition().getHeight() - this.getPosition().getY()) + area.getY();

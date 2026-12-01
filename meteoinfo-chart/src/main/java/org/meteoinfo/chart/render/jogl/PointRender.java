@@ -519,11 +519,15 @@ public class PointRender extends JOGLGraphicRender {
             // The scene model view matrix already applies the plot transform
             // (center, scale, rotation), so the raw data coordinates are used
             // here, exactly like the other non-sphere renderers.
-            Vector4f clip = this.viewProjMatrix.transform(new Vector4f(
-                    (float) xValue,
-                    (float) yValue,
-                    (float) zValue,
-                    1.0f));
+            // Transform the data coordinate to normalized device coordinates
+            // and project it with the camera (rotation) matrix, so logarithmic
+            // axes are handled exactly like the other renderers.
+            Vector3f ndc = this.transform == null
+                    ? new Vector3f((float) xValue, (float) yValue, (float) zValue)
+                    : this.transform.transform((float) xValue, (float) yValue, (float) zValue);
+            Vector4f clip = new Vector4f(ndc.x, ndc.y, ndc.z, 1.0f);
+            this.modelViewMatrixR.transform(clip);
+            this.projectionMatrix.transform(clip);
             if (!(clip.w > 1.0e-6f)) {
                 continue;
             }

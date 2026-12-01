@@ -8,10 +8,12 @@ import org.meteoinfo.geometry.Coordinate;
 
 public class Transform {
     protected AspectType aspectType = AspectType.AUTO;
-    protected float xmin, xmax = 1.0f, ymin;
-    protected float ymax = 1.0f, zmin, zmax = 1.0f;
+    protected double xmin, xmax = 1.0, ymin;
+    protected double ymax = 1.0, zmin, zmax = 1.0;
     protected Matrix4f transformMatrix = new Matrix4f();
     protected float zScale = 1.0f;
+    /** Logarithmic axis flags. */
+    protected boolean xLog, yLog, zLog;
 
     /**
      * Constructor
@@ -42,8 +44,8 @@ public class Transform {
     }
 
     public void setExtent(Extent extent3D) {
-        setExtent((float) extent3D.minX, (float) extent3D.maxX, (float) extent3D.minY,
-                  (float) extent3D.maxY, (float) extent3D.minZ, (float) extent3D.maxZ);
+        setExtent(extent3D.minX, extent3D.maxX, extent3D.minY,
+                extent3D.maxY, extent3D.minZ, extent3D.maxZ);
     }
 
     /**
@@ -56,6 +58,23 @@ public class Transform {
      * @param zmax Z maximum
      */
     public void setExtent(float xmin, float xmax, float ymin, float ymax, float zmin, float zmax) {
+        this.setExtent((double) xmin, (double) xmax, (double) ymin, (double) ymax,
+                (double) zmin, (double) zmax);
+    }
+
+    /**
+     * Set extent with double precision values (needed by log axes with large
+     * dynamic ranges).
+     *
+     * @param xmin X minimum
+     * @param xmax X Maximum
+     * @param ymin Y minimum
+     * @param ymax Y maximum
+     * @param zmin Z minimum
+     * @param zmax Z maximum
+     */
+    public void setExtent(double xmin, double xmax, double ymin, double ymax,
+                          double zmin, double zmax) {
         this.xmin = xmin;
         this.xmax = xmax;
         this.ymin = ymin;
@@ -64,45 +83,59 @@ public class Transform {
         this.zmax = zmax;
 
         if (this.aspectType != AspectType.AUTO) {
-            float xRange = xmax - xmin;
-            float yRange = ymax - ymin;
-            float maxXYRange = xRange > yRange ? xRange : yRange;
-            float xRatio = xRange / maxXYRange;
-            float yRatio = yRange / maxXYRange;
+            double xRange = xmax - xmin;
+            double yRange = ymax - ymin;
+            double maxXYRange = xRange > yRange ? xRange : yRange;
+            double xRatio = xRange / maxXYRange;
+            double yRatio = yRange / maxXYRange;
             if (this.aspectType == AspectType.EQUAL) {
-                float zRange = zmax - zmin;
-                float maxRange = zRange > maxXYRange ? zRange : maxXYRange;
+                double zRange = zmax - zmin;
+                double maxRange = zRange > maxXYRange ? zRange : maxXYRange;
                 xRatio = xRange / maxRange;
                 yRatio = yRange / maxRange;
-                float zRatio = zRange / maxRange;
+                double zRatio = zRange / maxRange;
                 if (zRatio != 1) {
-                    float zCenter = (this.zmax + this.zmin) / 2;
-                    this.zmin = zCenter - zRange * 0.5f / zRatio;
-                    this.zmax = zCenter + zRange * 0.5f / zRatio;
+                    double zCenter = (this.zmax + this.zmin) / 2;
+                    this.zmin = zCenter - zRange * 0.5 / zRatio;
+                    this.zmax = zCenter + zRange * 0.5 / zRatio;
                 }
             }
             if (xRatio != 1) {
-                float xCenter = (this.xmax + this.xmin) / 2;
-                this.xmin = xCenter - xRange * 0.5f / xRatio;
-                this.xmax = xCenter + xRange * 0.5f / xRatio;
+                double xCenter = (this.xmax + this.xmin) / 2;
+                this.xmin = xCenter - xRange * 0.5 / xRatio;
+                this.xmax = xCenter + xRange * 0.5 / xRatio;
             }
             if (yRatio != 1) {
-                float yCenter = (this.ymax + this.ymin) / 2;
-                this.ymin = yCenter - yRange * 0.5f / yRatio;
-                this.ymax = yCenter + yRange * 0.5f / yRatio;
+                double yCenter = (this.ymax + this.ymin) / 2;
+                this.ymin = yCenter - yRange * 0.5 / yRatio;
+                this.ymax = yCenter + yRange * 0.5 / yRatio;
             }
         }
 
         if (this.zScale != 1) {
-            float zCenter = (this.zmax + this.zmin) / 2;
-            float zRange = zmax - zmin;
-            this.zmin = zCenter - zRange * 0.5f / zScale;
-            this.zmax = zCenter + zRange * 0.5f / zScale;
+            double zCenter = (this.zmax + this.zmin) / 2;
+            double zRange = zmax - zmin;
+            this.zmin = zCenter - zRange * 0.5 / zScale;
+            this.zmax = zCenter + zRange * 0.5 / zScale;
         }
 
+        // Work in log space for logarithmic axes so that very large ranges
+        // (e.g. 1e-100 .. 1e100) do not overflow float
+        double xCenter = this.xLog ? (Math.log10(xmax) + Math.log10(xmin)) / 2
+                : (this.xmax + this.xmin) / 2;
+        double yCenter = this.yLog ? (Math.log10(ymax) + Math.log10(ymin)) / 2
+                : (this.ymax + this.ymin) / 2;
+        double zCenter = this.zLog ? (Math.log10(zmax) + Math.log10(zmin)) / 2
+                : (this.zmax + this.zmin) / 2;
+        double xScale = this.xLog ? 2 / (Math.log10(xmax) - Math.log10(xmin))
+                : 2 / (this.xmax - this.xmin);
+        double yScale = this.yLog ? 2 / (Math.log10(ymax) - Math.log10(ymin))
+                : 2 / (this.ymax - this.ymin);
+        double zScale = this.zLog ? 2 / (Math.log10(zmax) - Math.log10(zmin))
+                : 2 / (this.zmax - this.zmin);
         this.transformMatrix = new Matrix4f()
-                .translate((this.xmax + this.xmin) / 2, (this.ymax + this.ymin) / 2, -(this.zmax + this.zmin) / 2)
-                .scale(2 / (this.xmax - this.xmin), 2 / (this.ymax - this.ymin), 2 / (this.zmax - this.zmin));
+                .translate((float) xCenter, (float) yCenter, (float) -zCenter)
+                .scale((float) xScale, (float) yScale, (float) zScale);
     }
 
     /**
@@ -110,7 +143,10 @@ public class Transform {
      * @return The center
      */
     public Vector3f getCenter() {
-        return new Vector3f((xmax + xmin) / 2, (ymax + ymin) / 2, (zmax + zmin) / 2);
+        return new Vector3f(
+                (float) (this.xLog ? (Math.log10(xmax) + Math.log10(xmin)) / 2 : (xmax + xmin) / 2),
+                (float) (this.yLog ? (Math.log10(ymax) + Math.log10(ymin)) / 2 : (ymax + ymin) / 2),
+                (float) (this.zLog ? (Math.log10(zmax) + Math.log10(zmin)) / 2 : (zmax + zmin) / 2));
     }
 
     /**
@@ -118,7 +154,10 @@ public class Transform {
      * @return The scale
      */
     public Vector3f getScale() {
-        return new Vector3f(2 / (this.xmax - this.xmin), 2 / (this.ymax - this.ymin), 2 / (this.zmax - this.zmin));
+        return new Vector3f(
+                (float) (this.xLog ? 2 / (Math.log10(xmax) - Math.log10(xmin)) : 2 / (this.xmax - this.xmin)),
+                (float) (this.yLog ? 2 / (Math.log10(ymax) - Math.log10(ymin)) : 2 / (this.ymax - this.ymin)),
+                (float) (this.zLog ? 2 / (Math.log10(zmax) - Math.log10(zmin)) : 2 / (this.zmax - this.zmin)));
     }
 
     /**
@@ -134,7 +173,7 @@ public class Transform {
      * @return X length
      */
     public float getXLength() {
-        return xmax - xmin;
+        return (float) (this.xLog ? Math.log10(xmax) - Math.log10(xmin) : xmax - xmin);
     }
 
     /**
@@ -142,7 +181,7 @@ public class Transform {
      * @return Y length
      */
     public float getYLength() {
-        return ymax - ymin;
+        return (float) (this.yLog ? Math.log10(ymax) - Math.log10(ymin) : ymax - ymin);
     }
 
     /**
@@ -150,7 +189,7 @@ public class Transform {
      * @return Z length
      */
     public float getZLength() {
-        return zmax - zmin;
+        return (float) (this.zLog ? Math.log10(zmax) - Math.log10(zmin) : zmax - zmin);
     }
 
     /**
@@ -220,27 +259,98 @@ public class Transform {
     }
 
     public float transform_x(float v) {
-        return (v - xmin) / (xmax - xmin) * 2.f - 1.0f;
+        if (this.xLog) {
+            return (float) ((Math.log10(v) - Math.log10(xmin)) / (Math.log10(xmax) - Math.log10(xmin)) * 2.0 - 1.0);
+        }
+        return (float) ((v - xmin) / (xmax - xmin) * 2.0 - 1.0);
     }
 
     public double transform_x(double v) {
+        if (this.xLog) {
+            return (Math.log10(v) - Math.log10(xmin)) / (Math.log10(xmax) - Math.log10(xmin)) * 2. - 1.0;
+        }
         return (v - xmin) / (xmax - xmin) * 2. - 1.0;
     }
 
     public float transform_y(float v) {
-        return (v - ymin) / (ymax - ymin) * 2.f - 1.0f;
+        if (this.yLog) {
+            return (float) ((Math.log10(v) - Math.log10(ymin)) / (Math.log10(ymax) - Math.log10(ymin)) * 2.0 - 1.0);
+        }
+        return (float) ((v - ymin) / (ymax - ymin) * 2.0 - 1.0);
     }
 
     public double transform_y(double v) {
+        if (this.yLog) {
+            return (Math.log10(v) - Math.log10(ymin)) / (Math.log10(ymax) - Math.log10(ymin)) * 2. - 1.0;
+        }
         return (v - ymin) / (ymax - ymin) * 2. - 1.0;
     }
 
     public float transform_z(float v) {
-        return (v - zmin) / (zmax - zmin) * 2.f - 1.0f;
+        if (this.zLog) {
+            return (float) ((Math.log10(v) - Math.log10(zmin)) / (Math.log10(zmax) - Math.log10(zmin)) * 2.0 - 1.0);
+        }
+        return (float) ((v - zmin) / (zmax - zmin) * 2.0 - 1.0);
     }
 
     public double transform_z(double v) {
+        if (this.zLog) {
+            return (Math.log10(v) - Math.log10(zmin)) / (Math.log10(zmax) - Math.log10(zmin)) * 2. - 1.0;
+        }
         return (v - zmin) / (zmax - zmin) * 2. - 1.0;
+    }
+
+    private static float log10(float v) {
+        return (float) Math.log10(v);
+    }
+
+    public boolean isXLog() {
+        return this.xLog;
+    }
+
+    public void setXLog(boolean value) {
+        this.xLog = value;
+    }
+
+    public boolean isYLog() {
+        return this.yLog;
+    }
+
+    public void setYLog(boolean value) {
+        this.yLog = value;
+    }
+
+    public boolean isZLog() {
+        return this.zLog;
+    }
+
+    public void setZLog(boolean value) {
+        this.zLog = value;
+    }
+
+    /** Convert a data coordinate to the rendering (logarithmic) space. */
+    public float xRender(float v) {
+        return this.xLog ? (float) Math.log10(v) : v;
+    }
+
+    public float xRender(double v) {
+        return this.xLog ? (float) Math.log10(v) : (float) v;
+    }
+
+    public float yRender(float v) {
+        return this.yLog ? (float) Math.log10(v) : v;
+    }
+
+    public float yRender(double v) {
+        return this.yLog ? (float) Math.log10(v) : (float) v;
+    }
+
+    public float zRender(float v) {
+        return this.zLog ? (float) Math.log10(v) : v;
+    }
+
+    public float zRender(double v) {
+        return this.zLog ? (float) Math.log10(v) : (float) v;
     }
 
     public float transformXDis(float len) {
@@ -280,9 +390,12 @@ public class Transform {
      * @return Cloned transform
      */
     public Object clone() {
-        Transform transform = new Transform(xmin, xmax, ymin, ymax, zmin, zmax);
+        Transform transform = new Transform(new Extent(xmin, xmax, ymin, ymax, zmin, zmax));
         transform.aspectType = this.aspectType;
         transform.zScale = this.zScale;
+        transform.xLog = this.xLog;
+        transform.yLog = this.yLog;
+        transform.zLog = this.zLog;
 
         return transform;
     }

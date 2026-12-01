@@ -2115,6 +2115,23 @@ public class GraphicFactory {
      * @return
      */
     public static Graphic createRectangle(List<Number> pos, List<Number> curvature, PolygonBreak pgb) {
+        if (curvature == null) {
+            // Use a polygon so the rectangle is rendered by the common polygon
+            // path (and honors logarithmic axes).
+            double x0 = pos.get(0).doubleValue();
+            double y0 = pos.get(1).doubleValue();
+            double w = pos.get(2).doubleValue();
+            double h = pos.get(3).doubleValue();
+            List<Coordinate> points = new ArrayList<>();
+            points.add(new Coordinate(x0, y0));
+            points.add(new Coordinate(x0 + w, y0));
+            points.add(new Coordinate(x0 + w, y0 + h));
+            points.add(new Coordinate(x0, y0 + h));
+            points.add(new Coordinate(x0, y0));
+            MultiPolygon pgs = new MultiPolygon();
+            pgs.setCoordinates(points);
+            return new Graphic(pgs, pgb);
+        }
         Rectangle rect = new Rectangle(pos.get(0).doubleValue(), pos.get(1).doubleValue(),
                 pos.get(2).doubleValue(), pos.get(3).doubleValue());
         if (curvature != null) {

@@ -21,6 +21,7 @@ import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 
 import com.formdev.flatlaf.extras.FlatSVGIcon;
+import org.meteoinfo.chart.Figure;
 import org.meteoinfo.chart.GLChartPanel;
 import org.meteoinfo.chart.IChartPanel;
 import org.meteoinfo.chart.MouseMode;
@@ -56,7 +57,7 @@ public class FigureDockable extends DefaultSingleCDockable {
                         ex.printStackTrace();
                     }
                 } else {
-                    interp.set("cp", getCurrentFigure());
+                    interp.set("cp", getCurrentFigureModel());
                     interp.exec("mipylib.plotlib.miplot.g_figure = cp");
                     interp.exec("mipylib.plotlib.miplot.gca = None");
                 }
@@ -211,6 +212,18 @@ public class FigureDockable extends DefaultSingleCDockable {
     }
 
     /**
+     * Add a figure model.  The UI panel is created here, so callers such as
+     * MeteoInfoLab can work with a plain Figure/GLFigure model.
+     *
+     * @param figure Figure model
+     * @return Figure chart panel
+     */
+    public final IChartPanel addFigure(final Figure figure) {
+        GLChartPanel panel = new GLChartPanel(figure);
+        return addFigure(panel);
+    }
+
+    /**
      * Add a new figure
      *
      * @param ncp
@@ -293,7 +306,7 @@ public class FigureDockable extends DefaultSingleCDockable {
                 ex.printStackTrace();
             }
         } else {
-            interp.set("cp", getCurrentFigure());
+            interp.set("cp", getCurrentFigureModel());
             interp.exec("mipylib.plotlib.miplot.g_figure = cp");
             interp.exec("mipylib.plotlib.miplot.g_axes = None");
         }
@@ -310,6 +323,20 @@ public class FigureDockable extends DefaultSingleCDockable {
         }
         JScrollPane sp = (JScrollPane) this.tabbedPanel.getSelectedComponent();
         return (IChartPanel) sp.getViewport().getView();
+    }
+
+    /**
+     * Get the figure model of the current figure panel.  Python's g_figure is
+     * the Figure/GLFigure model, not the GUI panel.
+     *
+     * @return Current figure model
+     */
+    public Figure getCurrentFigureModel() {
+        IChartPanel panel = getCurrentFigure();
+        if (panel instanceof GLChartPanel) {
+            return ((GLChartPanel) panel).getChart();
+        }
+        return null;
     }
 
     /**

@@ -895,6 +895,9 @@ public class MIMath {
      * @return Interval values
      */
     public static double[] getIntervalValues_Log(double min, double max) {
+        if (!Double.isFinite(min) || !Double.isFinite(max) || min <= 0 || max <= 0 || min > max) {
+            return new double[0];
+        }
         int minE = (int) Math.floor(Math.log10(min));
         int maxE = (int) Math.ceil(Math.log10(max));
         if (min == 0) {

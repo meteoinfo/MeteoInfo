@@ -6,56 +6,21 @@
 # Note: Jython
 # -----------------------------------------------------
 
-from org.meteoinfo.chart import ChartPanel, Chart, Location, MouseMode, ChartText
+from org.meteoinfo.chart import Figure as JFigure, GLChartPanel, Location, MouseMode, ChartText
 
-from abc import ABCMeta, abstractmethod
 import plotutil
 from ._axes2d import Axes2D, PolarAxes2D
 from ._mapaxes import MapAxes2D
 from ._axes3d import Axes3D
-from ._axes import Axes
+from ._axes import Axes, MapAxes, EarthAxes
+from _figure2d import _FigureBase
 
-from java.awt import Font
+from java.awt import Font, GraphicsEnvironment
 
-
-__all__ = ['Figure', '_FigureBase']
-
-
-class _FigureBase(object):
-    """
-    Base class of figure.
-    """
-
-    __metaclass__ = ABCMeta
-
-    def __init__(self, interactive=False):
-        self._stale = True
-        self.interactive = interactive
-
-    @property
-    def stale(self):
-        """
-        Whether the artist is 'stale' and needs to be re-drawn for the output
-        to match the internal state of the artist.
-        """
-        return self._stale
-
-    @stale.setter
-    def stale(self, val):
-        self._stale = val
-
-        if val and self.interactive:
-            self.draw()
-
-    @abstractmethod
-    def draw(self):
-        """
-        Draw figure.
-        """
-        pass
+__all__ = ['Figure']
 
 
-class Figure(ChartPanel, _FigureBase):
+class Figure(JFigure, _FigureBase):
     """
     top level container for all plot elements
     """
@@ -63,24 +28,86 @@ class Figure(ChartPanel, _FigureBase):
     def __init__(self, figsize=None, dpi=None, facecolor='w', **kwargs):
         """
         Constructor
-        
+
         :param figsize: (*list*) Optional, width and height of the figure such as ``[600, 400]``.
         :param facecolor: (*Color*) Optional, fill color of the figure. Default is ``w`` (white).
         :param dpi: (*int*) Dots per inch.
         """
         _FigureBase.__init__(self)
+        JFigure.__init__(self)
 
-        chart = Chart()
+        if figsize is None:
+            self._width = 600
+            self._height = 400
+        else:
+            self._width = figsize[0]
+            self._height = figsize[1]
+        self._dpi = dpi
+        self._panel = None
+        self._mouse_mode = MouseMode.ROTATE
+
         facecolor = plotutil.getcolor(facecolor)
         if kwargs.has_key('bgcolor'):
             facecolor = plotutil.getcolor(kwargs.pop('bgcolor'))
-        chart.setBackground(plotutil.getcolor(facecolor))
-        if figsize is None:
-            ChartPanel.__init__(self, chart)
-        else:
-            ChartPanel.__init__(self, chart, figsize[0], figsize[1])
+        self.setBackground(plotutil.getcolor(facecolor))
         self.axes = []
         self.current_axes = -1
+
+    def getChart(self):
+        """
+        Get the chart.  GLFigure is itself the chart model; a GLChartPanel is
+        only created when the figure is added to the GUI.
+        """
+        return self
+
+    @property
+    def chart(self):
+        return self
+
+    def _set_panel(self, panel):
+        self._panel = panel
+        if panel is not None and self._mouse_mode is not None:
+            panel.setMouseMode(self._mouse_mode)
+
+    def _get_panel(self):
+        if self._panel is None:
+            try:
+                from mipylib import migl
+                if migl.milapp is not None:
+                    panel = migl.milapp.getFigureDock().getCurrentFigure()
+                    if panel is not None and panel.getChart() is self:
+                        self._panel = panel
+            except Exception:
+                pass
+        return self._panel
+
+    def getFigureWidth(self):
+        panel = self._get_panel()
+        return panel.getFigureWidth() if panel is not None else self._width
+
+    def getFigureHeight(self):
+        panel = self._get_panel()
+        return panel.getFigureHeight() if panel is not None else self._height
+
+    def getWidth(self):
+        return self.getFigureWidth()
+
+    def getHeight(self):
+        return self.getFigureHeight()
+
+    def paintGraphics(self):
+        panel = self._get_panel()
+        if panel is not None:
+            panel.paintGraphics()
+        else:
+            self.stale = True
+
+    def repaint(self):
+        panel = self._get_panel()
+        if panel is not None:
+            panel.repaint()
+        else:
+            self.stale = True
 
     @property
     def facecolor(self):
@@ -112,7 +139,7 @@ class Figure(ChartPanel, _FigureBase):
     def get_size(self):
         """
         Get figure size.
-        
+
         :returns: Figure width and height
         """
         return self.getFigureWidth(), self.getFigureHeight()
@@ -120,11 +147,11 @@ class Figure(ChartPanel, _FigureBase):
     def __create_axes(self, *args, **kwargs):
         """
         Create an axes.
-        
+
         :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
             height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
         :param outerposition: (*list*) Optional, axes size and location, including labels and margin.
-        
+
         :returns: The axes.
         """
         if len(args) > 0:
@@ -193,7 +220,7 @@ class Figure(ChartPanel, _FigureBase):
         :param xaxistype: (*string*) Optional, set x axis type as 'normal', 'lon', 'lat' or 'time'.
         :param xreverse: (*boolean*) Optional, set x axis reverse or not. Default is ``False`` .
         :param yreverse: (*boolean*) Optional, set yaxis reverse or not. Default is ``False`` .
-        
+
         :returns: The axes.
         """
         aspect = kwargs.pop('aspect', 'auto')
@@ -257,12 +284,12 @@ class Figure(ChartPanel, _FigureBase):
 
     def __create_axesm(self, *args, **kwargs):
         """
-        Create an map axes.
-        
+        Create a map axes.
+
         :param projinfo: (*ProjectionInfo*) Optional, map projection, default is longlat projection.
         :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
             height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
-        
+
         :returns: The map axes.
         """
         ax = MapAxes(**kwargs)
@@ -278,7 +305,7 @@ class Figure(ChartPanel, _FigureBase):
     def __set_axesm(self, ax, **kwargs):
         """
         Create an map axes.
-        
+
         :param bgcolor: (*Color*) Optional, axes background color.
         :param axis: (*boolean*) Optional, set all axis visible or not. Default is ``True`` .
         :param bottomaxis: (*boolean*) Optional, set bottom axis visible or not. Default is ``True`` .
@@ -288,7 +315,7 @@ class Figure(ChartPanel, _FigureBase):
         :param xyscale: (*int*) Optional, set scale of x and y axis, default is 1. It is only
             valid in longlat projection.
         :param gridlabel: (*boolean*) Optional, set axis tick labels visible or not. Default is ``True`` .
-        :param gridlabelloc: (*string*) Optional, Set grid label locations 
+        :param gridlabelloc: (*string*) Optional, Set grid label locations
 			[left_bottom | left_up | right_bottom | right_up | all]. Default is ``left_bottom'.
 		:param gridline: (*boolean*) Optional, set grid line visible or not. Default is ``False`` .
         :param griddx: (*float*) Optional, set x grid line interval. Default is 10 degree.
@@ -299,7 +326,7 @@ class Figure(ChartPanel, _FigureBase):
         :param tickfontsize: (*int*) Optional, set axis tick labels font size. Default is 14.
         :param tickbold: (*boolean*) Optional, set axis tick labels font bold or not. Default is ``False`` .
         :param boundaryprop: (*dict*) boundary property.
-        
+
         :returns: The map axes.
         """
         aspect = kwargs.pop('aspect', 'equal')
@@ -378,11 +405,11 @@ class Figure(ChartPanel, _FigureBase):
     def __create_axes3d(self, *args, **kwargs):
         """
         Create an axes.
-        
+
         :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
             height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
         :param outerposition: (*list*) Optional, axes size and location, including labels and margin.
-        
+
         :returns: The axes.
         """
         if len(args) > 0:
@@ -418,7 +445,7 @@ class Figure(ChartPanel, _FigureBase):
         :param xaxistype: (*string*) Optional, set x axis type as 'normal', 'lon', 'lat' or 'time'.
         :param xreverse: (*boolean*) Optional, set x axis reverse or not. Default is ``False`` .
         :param yreverse: (*boolean*) Optional, set yaxis reverse or not. Default is ``False`` .
-        
+
         :returns: The axes.
         """
         tickfontname = kwargs.pop('tickfontname', 'Arial')
@@ -434,7 +461,7 @@ class Figure(ChartPanel, _FigureBase):
     def new_axes(self, *args, **kwargs):
         """
         Add an axes to the figure.
-    
+
         :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
             height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
         :param outerposition: (*list*) Optional, axes size and location, including labels and margin.
@@ -449,7 +476,7 @@ class Figure(ChartPanel, _FigureBase):
         :param xaxistype: (*string*) Optional, set x axis type as 'normal', 'lon', 'lat' or 'time'.
         :param xreverse: (*boolean*) Optional, set x axis reverse or not. Default is ``False`` .
         :param yreverse: (*boolean*) Optional, set yaxis reverse or not. Default is ``False`` .
-        
+
         :returns: The axes.
         """
         axestype = kwargs.pop('axestype', 'cartesian')
@@ -460,16 +487,20 @@ class Figure(ChartPanel, _FigureBase):
         kwargs['figure'] = self
 
         if axestype == 'polar':
-            ax = PolarAxes2D(*args, **kwargs)
+            ax = PolarAxes(*args, **kwargs)
             # self.__set_axes(ax, **kwargs)
         elif axestype == 'map':
-            ax = MapAxes2D(*args, **kwargs)
+            ax = MapAxes(*args, **kwargs)
             # self.__set_axesm(ax, **kwargs)
         elif axestype == '3d':
-            # ax = Axes3D(*args, **kwargs)
-            ax = Axes(*args, **kwargs)
+            opengl = kwargs.pop('opengl', True)
+            if opengl:
+                ax = Axes(*args, **kwargs)
+            else:
+                ax = Axes3D(*args, **kwargs)
         else:
-            ax = Axes2D(*args, **kwargs)
+            #ax = Axes2D(*args, **kwargs)
+            ax = Axes(*args, **kwargs)
             # self.__set_axes(ax, **kwargs)
         # self.__set_axes_common(ax, *args, **kwargs)
 
@@ -478,7 +509,7 @@ class Figure(ChartPanel, _FigureBase):
     def add_axes(self, *args, **kwargs):
         """
         Add an axes to the figure.
-    
+
         :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
             height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
         :param outerposition: (*list*) Optional, axes size and location, including labels and margin.
@@ -493,7 +524,7 @@ class Figure(ChartPanel, _FigureBase):
         :param xaxistype: (*string*) Optional, set x axis type as 'normal', 'lon', 'lat' or 'time'.
         :param xreverse: (*boolean*) Optional, set x axis reverse or not. Default is ``False`` .
         :param yreverse: (*boolean*) Optional, set yaxis reverse or not. Default is ``False`` .
-        
+
         :returns: The axes.
         """
         if len(args) > 0 and isinstance(args[0], (Axes2D, Axes)):
@@ -512,25 +543,30 @@ class Figure(ChartPanel, _FigureBase):
                 if position is None:
                     ax.position = plot.getPosition()
             chart.setCurrentPlot(ax._axes)
-        ax.figure = self
+        ax._figure = self
 
         return ax
 
     def _add_axes(self, ax):
         """
         Add a axes.
-        
+
         :param ax: (*Axes*) The axes.
         """
         ax._figure = self
         self.axes.append(ax)
         self.getChart().addPlot(ax._axes)
         self.getChart().setCurrentPlot(self.getChart().getPlots().size())
+        if not GraphicsEnvironment.getLocalGraphicsEnvironment().isHeadless():
+            if isinstance(ax, (Axes, Axes3D)):
+                self.set_mousemode("rotate")
+            else:
+                self.set_mousemode("pan")
 
     def remove_axes(self, ax=None):
         """
         Remove the axes.
-        
+
         :param ax: (*Axes*) The axes.
         """
         if ax is None:
@@ -543,27 +579,36 @@ class Figure(ChartPanel, _FigureBase):
             self.axes.remove(ax)
             self.getChart().removePlot(ax._axes)
 
-    def draw(self):
+    def draw(self, *args):
         """
         Re-paint the figure.
+
+        Java's FigureRenderer calls ``draw(Graphics2D, Rectangle2D)`` while
+        the Python API calls ``draw()``.  Both forms must be supported because
+        GLFigure now inherits the Java Figure class directly.
         """
+        if len(args) == 2:
+            return JFigure.draw(self, args[0], args[1])
         self.paintGraphics()
 
     def set_mousemode(self, mm):
         """
         Set MouseMode.
-        
+
         :param mm: (*string*) MouseMode string [zoom_in | zoom_out | pan | identifier
             | rotate | select].
         """
         mm = MouseMode.valueOf(mm.upper())
-        self.setMouseMode(mm)
+        self._mouse_mode = mm
+        panel = self._get_panel()
+        if panel is not None:
+            panel.setMouseMode(mm)
 
     def subplot(self, nrows, ncols, plot_number, **kwargs):
         """
-        Return a subplot axes positioned by the given grid definition.
+        Returen a subplot axes positioned by the given grid definition.
 
-        :param nrows, nrows: (*int*) Whree *nrows* and *ncols* are used to notionally spli the 
+        :param nrows, nrows: (*int*) Whree *nrows* and *ncols* are used to notionally spli the
             figure into ``nrows * ncols`` sub-axes.
         :param plot_number: (*int) Is used to identify the particular subplot that this function
             is to create within the notional gird. It starts at 1, increments across rows first
@@ -630,7 +675,7 @@ class Figure(ChartPanel, _FigureBase):
             ax.position = position
             ax.active_outerposition(False)
         outerposition = kwargs.pop('outerposition', None)
-        if outerposition is not None:
+        if not outerposition is None:
             ax.outerposition = outerposition
             ax.active_outerposition(True)
 
@@ -744,35 +789,25 @@ class Figure(ChartPanel, _FigureBase):
 
     def get_title(self):
         """
-        Get title               
+        Get title
         """
         return self.getChart().getTitle()
 
-    def set_title(self, label, fontname=None, fontsize=14, bold=True, color='black'):
+    def set_title(self, label, **kwargs):
         """
         Add a centered title to the figure.
-        
+
         :param label: (*string*) Title label string.
         :param fontname: (*string*) Font name. Default is ``Arial`` .
         :param fontsize: (*int*) Font size. Default is ``14`` .
         :param bold: (*boolean*) Is bold font or not. Default is ``True`` .
         :param color: (*color*) Title string color. Default is ``black`` .
         """
-        exfont = False
-        if fontname is None:
-            fontname = 'Arial'
-        else:
-            exfont = True
-
-        if bold:
-            font = Font(fontname, Font.BOLD, fontsize)
-        else:
-            font = Font(fontname, Font.PLAIN, fontsize)
-        c = plotutil.getcolor(color)
-        ctitle = ChartText(label, font)
-        ctitle.setXAlign('center')
-        ctitle.setUseExternalFont(exfont)
-        ctitle.setColor(c)
+        if not kwargs.has_key('bold'):
+            kwargs['bold'] = True
+        if not kwargs.has_key('xalign'):
+            kwargs['xalign'] = 'center'
+        ctitle = plotutil.text(0, 0, label, **kwargs)
         self.getChart().setTitle(ctitle)
         return ctitle
 
@@ -814,13 +849,14 @@ class Figure(ChartPanel, _FigureBase):
 
     @property
     def antialias(self):
+        """Get antialias"""
         return self.getChart().isAntialias()
 
     @antialias.setter
     def antialias(self, b=None):
         """
         Set figure antialias or not.
-        
+
         :param b: (*boolean*) Antialias or not.
         """
         if b is None:

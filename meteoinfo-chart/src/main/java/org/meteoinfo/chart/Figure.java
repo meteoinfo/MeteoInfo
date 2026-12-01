@@ -528,9 +528,10 @@ public class Figure {
         //Get plot area
         plotArea = this.getPlotArea(g, area);
 
-        //Draw title
+        //Draw title (GL plots draw the figure title in the GL renderer, so
+        // skip it here to avoid drawing it twice)
         float y = 5;
-        if (title != null) {
+        if (title != null && !this.containsGLPlot()) {
             float x = (float) area.getWidth() / 2;
             y += title.getDimension(g).height;
             title.draw(g, x, y);
@@ -706,7 +707,11 @@ public class Figure {
     private Margin getPlotsShrink(Graphics2D g, Rectangle2D area) {
         Margin pshrink = null, shrink;
         for (Plot plot : this.plots) {
-            plot.setOuterPositionArea(plot.getOuterPositionArea(area));
+            Rectangle2D outerArea = plot.getOuterPositionArea(area);
+            plot.setOuterPositionArea(outerArea);
+            if (plot.isOuterPosActive() && plot.isOuterPositionSet()) {
+                plot.setTightInset(plot.getTightInset(g, outerArea));
+            }
             Rectangle2D positionArea = plot.getPositionArea(area);
             plot.setPositionArea(positionArea);
             Margin tightInset = plot.getTightInset(g, positionArea);

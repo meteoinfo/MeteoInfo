@@ -5,6 +5,7 @@ import com.jogamp.opengl.GL;
 import com.jogamp.opengl.GL2;
 import com.jogamp.opengl.util.GLBuffers;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.meteoinfo.chart.graphic.PolygonGraphic;
 import org.meteoinfo.chart.graphic.PolygonGraphicCollection;
@@ -79,12 +80,42 @@ public class PolygonRender extends JOGLGraphicRender {
         vbo = GLBuffers.newDirectIntBuffer(2);
     }
 
+    /**
+     * Transform vertices from data coordinates to normalized device
+     * coordinates, so logarithmic axes are applied like in the point and line
+     * renderers.
+     *
+     * @param src Source vertices (x, y, z triples)
+     * @return Transformed vertices
+     */
+    private float[] transformVertices(float[] src) {
+        if (src == null) {
+            return null;
+        }
+        float[] dst = new float[src.length];
+        for (int i = 0; i + 2 < src.length; i += 3) {
+            Vector3f v = this.transform.transform(src[i], src[i + 1], src[i + 2]);
+            dst[i] = v.x;
+            dst[i + 1] = v.y;
+            dst[i + 2] = v.z;
+        }
+        return dst;
+    }
+
     private void setBufferData() {
-        FloatBuffer lineBuffer = GLBuffers.newDirectFloatBuffer(lineVertex);
+        float[] fillVertex = this.polygonGraphic.getVertexPosition();
+        float[] outlineVertex = lineVertex;
+        if (this.transform != null) {
+            fillVertex = this.transformVertices(fillVertex);
+            outlineVertex = this.transformVertices(outlineVertex);
+        }
+        FloatBuffer lineBuffer = GLBuffers.newDirectFloatBuffer(outlineVertex);
         sizeLineVertex = lineBuffer.capacity() * Float.BYTES;
         if (polygonGraphic.isFill()) {
             if (vertexPosition == null) {
-                vertexPosition = polygonGraphic.getVertexPosition();
+                vertexPosition = fillVertex;
+            } else {
+                vertexPosition = fillVertex;
             }
             FloatBuffer vertexBuffer = GLBuffers.newDirectFloatBuffer(vertexPosition);
             if (polygonGraphic.getVertexNormal() == null) {
@@ -125,7 +156,7 @@ public class PolygonRender extends JOGLGraphicRender {
 
         super.setTransform((Transform) transform.clone());
 
-        if (alwaysUpdateBuffers) {
+        if (updateBuffer) {
             setBufferData();
         }
     }
@@ -183,6 +214,14 @@ public class PolygonRender extends JOGLGraphicRender {
 
     @Override
     public void draw() {
+
+        if (!useShader) {
+            // Vertices are stored in normalized device coordinates, so only the
+            // camera rotation is applied here.
+            gl.glPushMatrix();
+            FloatBuffer fb = Buffers.newDirectFloatBuffer(16);
+            gl.glLoadMatrixf(this.modelViewMatrixR.get(fb));
+        }
 
         if (useShader) {
             program.use(gl);
@@ -261,6 +300,10 @@ public class PolygonRender extends JOGLGraphicRender {
 
             gl.glBindBuffer(GL.GL_ARRAY_BUFFER, 0);
             gl.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, 0);
+        }
+
+        if (!useShader) {
+            gl.glPopMatrix();
         }
     }
 }

@@ -121,6 +121,8 @@ public class FigureRenderer implements GLEventListener {
             glPlot.display(drawable);
         }
 
+        this.drawFigureTitle();
+
         if (this.chart.doScreenShot) {
             AWTGLReadBufferUtil readBufferUtil =
                     new AWTGLReadBufferUtil(drawable.getGLProfile(), false);
@@ -128,6 +130,36 @@ public class FigureRenderer implements GLEventListener {
                     drawable.getGL(), true);
             this.chart.doScreenShot = false;
         }
+    }
+
+    /**
+     * Draw the figure (super) title and sub title above all plots.
+     */
+    private void drawFigureTitle() {
+        org.meteoinfo.chart.ChartText title = this.chart.getTitle();
+        if (title == null) {
+            return;
+        }
+        // Reset the viewport: drawing the last sub-plot leaves it set to that
+        // plot area, which would place the title inside that axes.
+        this.gl.glViewport(0, 0, this.width, this.height);
+        com.jogamp.opengl.util.awt.TextRenderer tr =
+                new com.jogamp.opengl.util.awt.TextRenderer(title.getFont(), true, true);
+        tr.beginRendering(this.width, this.height);
+        tr.setColor(title.getColor() == null ? java.awt.Color.BLACK : title.getColor());
+        tr.setSmoothing(true);
+        float lineHeight = (float) tr.getBounds("Ag").getHeight();
+        float y = this.height - 8.0f;
+        java.util.List<String> lines = title.getTexts();
+        if (lines != null) {
+            for (String line : lines) {
+                java.awt.geom.Rectangle2D b = tr.getBounds(line);
+                y -= lineHeight;
+                tr.draw(line, (int) ((this.width - b.getWidth()) / 2.0), (int) y);
+            }
+        }
+        tr.endRendering();
+        tr.dispose();
     }
 
     @Override

@@ -57,6 +57,8 @@ public class EarthGLPlot extends Axes {
         super();
 
         this.auto2D = false;
+        //A globe must keep its shape: no stretch-to-fill by default.
+        this.stretchToFill = false;
         this.projInfo = KnownCoordinateSystems.geographic.world.WGS1984;
         //earthSurface(50);
         //addGraphic(this.surface);

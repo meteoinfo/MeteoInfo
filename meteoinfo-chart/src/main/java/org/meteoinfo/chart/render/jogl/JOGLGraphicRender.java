@@ -136,8 +136,9 @@ public abstract class JOGLGraphicRender implements GraphicRender {
         gl.glGetFloatv(GL2.GL_PROJECTION_MATRIX, projmatrix, 0);
         modelViewMatrix = toMatrix(mvmatrix);
         projectionMatrix = toMatrix(projmatrix);
-        viewProjMatrix = projectionMatrix.
-                mul(modelViewMatrix);
+        // Note: joml Matrix4f.mul mutates the receiver, so a copy is needed to
+        // keep projectionMatrix as the pure projection matrix.
+        viewProjMatrix = new Matrix4f(projectionMatrix).mul(modelViewMatrix);
     }
 
     /**

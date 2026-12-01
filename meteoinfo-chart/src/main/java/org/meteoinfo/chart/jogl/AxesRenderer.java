@@ -8,6 +8,8 @@ import com.jogamp.opengl.glu.GLU;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.meteoinfo.chart.ChartColorBar;
+import org.meteoinfo.chart.ChartLegend;
+import org.meteoinfo.chart.Margin;
 import org.meteoinfo.chart.graphic.Graphic;
 
 import java.awt.Font;
@@ -24,9 +26,21 @@ import java.nio.FloatBuffer;
  */
 public class AxesRenderer implements GLEventListener {
 
-    private static final float MIN_2D_AXIS_MARGIN = 50.0f;
+    private static final float MIN_2D_AXIS_MARGIN = 90.0f;
 
     private final Axes plot;
+    /** Plot box area in canvas pixels (the MATLAB-style axes Position). */
+    private Rectangle2D dataArea;
+    /** Height of the drawable, needed to convert between AWT and GL y axes. */
+    private int canvasHeight = 1;
+    /** Scratch objects reused by the per-frame stretch projection. */
+    private final Matrix4f cameraRotation = new Matrix4f();
+    private final Vector3f cameraCorner = new Vector3f();
+    /** Last drawable size, used to re-run the layout when a legend changes. */
+    private int lastWidth;
+    private int lastHeight;
+    /** Legend properties that affect the layout. */
+    private String legendSignature = "";
 
     /**
      * Constructor.
@@ -84,6 +98,7 @@ public class AxesRenderer implements GLEventListener {
      * @param drawable GL drawable
      */
     public void display(GLAutoDrawable drawable) {
+        
         this.plot.updateSurfaceScale(drawable);
         if (this.plot.is2D()) {
             boolean oldDisplayZ = this.plot.displayZ;
@@ -103,6 +118,11 @@ public class AxesRenderer implements GLEventListener {
      * @param drawable GL drawable
      */
     public void display3D(GLAutoDrawable drawable) {
+        // A legend added or changed after the last reshape (very common from a
+        // script: plot, then colorbar) needs a new layout so the room reserved
+        // by the tight inset and the viewport stay in sync.
+        this.checkLegendLayout(drawable);
+
         final GL2 gl = drawable.getGL().getGL2();
         gl.glLoadIdentity();
 
@@ -122,6 +142,9 @@ public class AxesRenderer implements GLEventListener {
 
         Vector3f center = this.plot.transform.getCenter();
         Vector3f scale = this.plot.transform.getScale();
+        if (!Float.isFinite(scale.z) || Math.abs(scale.z) < 1.0e-20f) {
+            scale.z = 1.0f;
+        }
         if (this.plot.isXInverted()) {
             scale.x = -scale.x;
         }
@@ -135,7 +158,13 @@ public class AxesRenderer implements GLEventListener {
         this.plot.modelViewMatrix.translate(center.negate());
 
         FloatBuffer fb = Buffers.newDirectFloatBuffer(16);
+        
         gl.glLoadMatrixf(this.plot.modelViewMatrix.get(fb));
+
+        if (!this.plot.is2D() && this.plot.stretchToFill && this.plot.orthographic) {
+            // Recompute the stretch projection for the current camera angles.
+            this.updateStretchProjection(gl);
+        }
 
         this.plot.updateMatrix(gl);
 
@@ -181,16 +210,21 @@ public class AxesRenderer implements GLEventListener {
 
         this.plot.drawAxis(gl);
         this.plot.drawAllZAxis(gl);
+        this.plot.drawTexts(gl);
 
         gl.glPopMatrix();
         this.plot.updateMatrix(gl);
-        if (!this.plot.legends.isEmpty()) {
-            ChartColorBar legend = (ChartColorBar) this.plot.legends.get(0);
-            this.plot.updateTextRender(legend.getTickLabelFont());
-            if (legend.getLegendScheme().getColorMap() == null) {
-                this.plot.drawLegend(gl, legend);
+        for (ChartLegend legend : this.plot.legends) {
+            if (legend instanceof ChartColorBar) {
+                ChartColorBar bar = (ChartColorBar) legend;
+                this.plot.updateTextRender(bar.getTickLabelFont());
+                if (bar.getLegendScheme().getColorMap() == null) {
+                    this.plot.drawLegend(gl, bar);
+                } else {
+                    this.plot.drawColorbar(gl, bar);
+                }
             } else {
-                this.plot.drawColorbar(gl, legend);
+                this.plot.drawSymbolLegend(gl, legend);
             }
         }
 
@@ -208,10 +242,31 @@ public class AxesRenderer implements GLEventListener {
     @Override
     public void reshape(GLAutoDrawable drawable, int x, int y, int width, int height) {
         this.plot.updateSurfaceScale(drawable);
+        this.lastWidth = width;
+        this.lastHeight = height <= 0 ? 1 : height;
+        // Measure the labels/titles against the outer box so OuterPosition
+        // (when active) can be converted into the MATLAB-style plot Position.
+        java.awt.image.BufferedImage measure =
+                new java.awt.image.BufferedImage(1, 1,
+                        java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D mg = measure.createGraphics();
+        Margin tight;
+        try {
+            Rectangle2D outer = this.plot.getOuterPositionArea(
+                    new Rectangle2D.Double(0, 0, width, height));
+            tight = this.plot.getTightInset(mg, outer);
+            this.plot.setTightInset(tight);
+        } finally {
+            mg.dispose();
+        }
+
         Rectangle2D dataArea = this.plot.getPositionArea(
                 new Rectangle2D.Double(0, 0, width, height));
         this.plot.setPositionArea(dataArea);
         this.plot.setGraphArea(dataArea);
+        this.dataArea = dataArea;
+        this.canvasHeight = height <= 0 ? 1 : height;
+        this.plot.canvasHeight = this.canvasHeight;
 
         Rectangle2D renderArea = dataArea;
         float margin = MIN_2D_AXIS_MARGIN * this.plot.dpiScale;
@@ -219,16 +274,22 @@ public class AxesRenderer implements GLEventListener {
         double top = Math.min(margin, dataArea.getY());
         double right = Math.min(margin,
                 width - dataArea.getX() - dataArea.getWidth());
-        if (!this.plot.legends.isEmpty()) {
-            right = Math.min(Math.max(right, 90.0 * this.plot.dpiScale),
-                    width - dataArea.getX() - dataArea.getWidth());
-        }
         double bottom = Math.min(margin,
                 height - dataArea.getY() - dataArea.getHeight());
+        if (!this.plot.legends.isEmpty()) {
+            // The tight inset already reserves the colorbar room, so the
+            // viewport must include it as well - otherwise the colorbar is
+            // clipped at the render area edge.
+            right = Math.min(Math.max(right, Math.max(90.0 * this.plot.dpiScale,
+                    tight.getRight())), width - dataArea.getX() - dataArea.getWidth());
+            bottom = Math.min(Math.max(bottom, tight.getBottom()),
+                    height - dataArea.getY() - dataArea.getHeight());
+        }
         renderArea = new Rectangle2D.Double(dataArea.getX() - left,
                 dataArea.getY() - top,
                 dataArea.getWidth() + left + right,
                 dataArea.getHeight() + top + bottom);
+        this.plot.renderArea = renderArea;
         this.plot.width = (int) renderArea.getWidth();
         this.plot.height = (int) renderArea.getHeight();
 
@@ -244,14 +305,25 @@ public class AxesRenderer implements GLEventListener {
         gl.glLoadIdentity();
 
         if (this.plot.is2D()) {
-            float dataWidth = (float) dataArea.getWidth();
-            float dataHeight = (float) dataArea.getHeight();
-            float xHalf = dataWidth > 0
-                    ? (float) (renderArea.getWidth() / dataWidth) : 1.5f;
-            float yHalf = dataHeight > 0
-                    ? (float) (renderArea.getHeight() / dataHeight) : 1.5f;
-            gl.glOrthof(-xHalf, xHalf, -yHalf, yHalf,
-                    -this.plot.distance, this.plot.distance);
+            // Asymmetric orthographic projection: the normalized device box
+            // [-1, 1] must map exactly onto the plot position rectangle, so the
+            // plot box stays centered even when the viewport margins differ on
+            // each side (labels on one side, colorbar on the other).
+            double vw = renderArea.getWidth();
+            double vh = renderArea.getHeight();
+            double vx0 = renderArea.getX();
+            double vy0 = height - (renderArea.getY() + renderArea.getHeight());
+            double dw = Math.max(1.0, dataArea.getWidth());
+            double dh = Math.max(1.0, dataArea.getHeight());
+            double scaleX = 2.0 * vw / dw;
+            double scaleY = 2.0 * vh / dh;
+            double orthoLeft = -1.0 - (dataArea.getX() - vx0) * scaleX / vw;
+            double orthoRight = orthoLeft + scaleX;
+            double dataBottom = height - (dataArea.getY() + dataArea.getHeight());
+            double orthoBottom = -1.0 - (dataBottom - vy0) * scaleY / vh;
+            double orthoTop = orthoBottom + scaleY;
+            gl.glOrthof((float) orthoLeft, (float) orthoRight, (float) orthoBottom,
+                    (float) orthoTop, -this.plot.distance, this.plot.distance);
         } else if (this.plot.orthographic) {
             float aspect3D = this.plot.height == 0
                     ? 1.0f : (float) this.plot.width / (float) this.plot.height;
@@ -260,6 +332,11 @@ public class AxesRenderer implements GLEventListener {
             float yv = v * Math.max(1.0f, 1.0f / aspect3D);
             gl.glOrthof(-xv, xv, -yv, yv,
                     -this.plot.distance, this.plot.distance);
+            if (this.plot.stretchToFill) {
+                // Stretch-to-fill: override the fixed aspect preserving
+                // projection with one that fills the axes position area.
+                this.updateStretchProjection(gl);
+            }
         } else {
             float near = 0.1f;
             float far = 1000.0f;
@@ -272,5 +349,135 @@ public class AxesRenderer implements GLEventListener {
         }
         gl.glMatrixMode(GL2.GL_MODELVIEW);
         gl.glLoadIdentity();
+        this.legendSignature = this.legendSignature();
+    }
+
+    /**
+     * Update the orthographic projection so that the projected 3-D box fills
+     * the axes position area (MATLAB stretch-to-fill).
+     * <p>
+     * The 2-D bounding box of the rotated unit cube is computed from the
+     * current camera angles and mapped onto the plot position rectangle. The
+     * mapping is recomputed for every frame, so the apparent size of the box
+     * changes while the camera rotates, like in MATLAB. When
+     * {@link Axes#isStretchToFill()} is {@code false} the caller keeps the
+     * fixed aspect preserving projection (MATLAB {@code axis vis3d}).
+     * </p>
+     *
+     * @param gl GL context
+     * @return {@code true} when the stretch projection was applied
+     */
+    public boolean updateStretchProjection(GL2 gl) {
+        Rectangle2D parea = this.plot.getPositionArea();
+        Rectangle2D rarea = this.plot.renderArea;
+        if (this.plot.is2D() || this.dataArea == null
+                || parea == null || rarea == null
+                || parea.getWidth() <= 0 || parea.getHeight() <= 0
+                || rarea.getWidth() <= 0 || rarea.getHeight() <= 0) {
+            return false;
+        }
+
+        // Camera space bounding box of the unit cube after the same rotations
+        // used for the model-view matrix.
+        Matrix4f rotation = this.cameraRotation.identity();
+        rotation.rotate((float) Math.toRadians(this.plot.angleX), 1.0f, 0.0f, 0.0f);
+        rotation.rotate((float) Math.toRadians(this.plot.angleY), 0.0f, 0.0f, 1.0f);
+        if (this.plot.headAngle != 0) {
+            rotation.rotate((float) Math.toRadians(this.plot.headAngle), 0.0f, 1.0f, 0.0f);
+        }
+
+        float minX = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE;
+        float maxY = -Float.MAX_VALUE;
+        Vector3f corner = this.cameraCorner;
+        for (int i = 0; i < 8; i++) {
+            corner.set((i & 1) == 0 ? -1.0f : 1.0f,
+                    (i & 2) == 0 ? -1.0f : 1.0f,
+                    (i & 4) == 0 ? -1.0f : 1.0f);
+            rotation.transformPosition(corner);
+            minX = Math.min(minX, corner.x);
+            maxX = Math.max(maxX, corner.x);
+            minY = Math.min(minY, corner.y);
+            maxY = Math.max(maxY, corner.y);
+        }
+
+        // A small margin keeps the box edges away from the area border.
+        final float pad = 1.02f;
+        float centerX = (minX + maxX) / 2.0f;
+        float centerY = (minY + maxY) / 2.0f;
+        float camWidth = (maxX - minX) * pad;
+        float camHeight = (maxY - minY) * pad;
+        if (camWidth < 1.0e-5f || camHeight < 1.0e-5f) {
+            return false;
+        }
+        float camMinX = centerX - camWidth / 2.0f;
+        float camMinY = centerY - camHeight / 2.0f;
+
+        double pw = parea.getWidth();
+        double ph = parea.getHeight();
+        float vx0 = (float) rarea.getX();
+        float vy0 = this.canvasHeight - (float) (rarea.getY() + rarea.getHeight());
+        float vw = (float) rarea.getWidth();
+        float vh = (float) rarea.getHeight();
+
+        // Map the projected box onto the position rectangle so that the
+        // viewport rectangle (which also holds the tick labels) is filled.
+        float left = (vx0 - (float) parea.getX() + camMinX * (float) pw / camWidth)
+                * camWidth / (float) pw;
+        float right = left + vw * camWidth / (float) pw;
+        float baseY = this.canvasHeight - (float) (parea.getY() + parea.getHeight());
+        float bottom = (vy0 - baseY + camMinY * (float) ph / camHeight)
+                * camHeight / (float) ph;
+        float top = bottom + vh * camHeight / (float) ph;
+
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glLoadIdentity();
+        gl.glOrthof(left, right, bottom, top,
+                -this.plot.distance, this.plot.distance);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        return true;
+    }
+
+    /**
+     * Re-run the layout when a legend changed since the last reshape.
+     *
+     * @param drawable GL drawable
+     */
+    private void checkLegendLayout(GLAutoDrawable drawable) {
+        if (this.lastWidth <= 0 || this.lastHeight <= 0) {
+            return;
+        }
+        String signature = this.legendSignature();
+        if (!signature.equals(this.legendSignature)) {
+            this.legendSignature = signature;
+            this.reshape(drawable, 0, 0, this.lastWidth, this.lastHeight);
+        }
+    }
+
+    /**
+     * Build a signature of the legend properties that affect the layout.
+     *
+     * @return Signature string
+     */
+    private String legendSignature() {
+        StringBuilder sb = new StringBuilder();
+        for (ChartLegend legend : this.plot.legends) {
+            sb.append(legend.getPosition()).append('|')
+                    .append(legend.getPlotOrientation()).append('|')
+                    .append(legend.getShrink()).append('|')
+                    .append(legend.getAspect()).append('|')
+                    .append(legend.getXShift()).append('|')
+                    .append(legend.getYShift()).append('|')
+                    .append(legend.getLabel() != null).append('|');
+            if (legend instanceof ChartColorBar) {
+                ChartColorBar bar = (ChartColorBar) legend;
+                sb.append(bar.getTickLabelFont() == null ? 0 : bar.getTickLabelFont().getSize())
+                        .append('|')
+                        .append(bar.getExtendType()).append('|');
+            }
+            sb.append(';');
+        }
+        return sb.toString();
     }
 }

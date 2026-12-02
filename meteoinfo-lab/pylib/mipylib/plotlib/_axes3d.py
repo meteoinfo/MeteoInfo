@@ -1773,6 +1773,10 @@ class Axes3D(Axes2D):
         if not lighting is None:
             graphics.setUsingLight(lighting)
 
+        #Map layers do not expand the automatic axes range (xlim/ylim) unless
+        #they are the only graphic of the axes.
+        graphics.setIgnoreExtent(kwargs.pop('ignore_extent', True))
+
         visible = kwargs.pop('visible', True)
         if visible:
             self.add_graphic(graphics)

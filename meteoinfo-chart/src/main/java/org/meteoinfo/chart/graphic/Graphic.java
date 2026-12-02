@@ -43,6 +43,11 @@ package org.meteoinfo.chart.graphic;
      protected Transform transform;
      private ResizeAbility _resizeAbility = ResizeAbility.RESIZE_ALL;
      protected int handle;
+     //Whether this graphic is excluded from the automatic axes display range
+     //(xlim/ylim). Map layers from geoshow set it so they do not expand the
+     //range of a data plot; an axes containing only such graphics still fits
+     //its content.
+     protected boolean ignoreExtent = false;
      // </editor-fold>
      // <editor-fold desc="Constructor">
 
@@ -314,6 +319,27 @@ package org.meteoinfo.chart.graphic;
       */
      public void setExtent(Extent value){
          this.geometry.setExtent(value);
+     }
+
+     /**
+      * Whether this graphic is ignored when the axes automatic display range
+      * is computed. Ignored graphics only define the range when all graphics
+      * of the axes are ignored (for example an axes showing only a map layer).
+      *
+      * @return True if the graphic does not contribute to the auto range
+      */
+     public boolean isIgnoreExtent() {
+         return this.ignoreExtent;
+     }
+
+     /**
+      * Set whether this graphic is ignored when the axes automatic display
+      * range is computed.
+      *
+      * @param value True to exclude the graphic from the auto range
+      */
+     public void setIgnoreExtent(boolean value) {
+         this.ignoreExtent = value;
      }
 
      /**

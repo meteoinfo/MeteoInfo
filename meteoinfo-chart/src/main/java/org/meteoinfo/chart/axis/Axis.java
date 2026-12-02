@@ -621,7 +621,7 @@ public class Axis extends Artist implements Cloneable {
      * @return Label color
      */
     public Color getLabelColor() {
-        return this.label.getColor();
+        return this.label == null ? Color.BLACK : this.label.getColor();
     }
 
     /**

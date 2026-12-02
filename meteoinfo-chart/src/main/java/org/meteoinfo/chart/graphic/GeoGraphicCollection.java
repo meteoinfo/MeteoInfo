@@ -43,6 +43,7 @@ public class GeoGraphicCollection extends GraphicCollection {
         GeoGraphicCollection geoGraphics = new GeoGraphicCollection();
         geoGraphics.graphics = graphics.getGraphics();
         geoGraphics.extent = graphics.getExtent();
+        geoGraphics.extentGraphicNum = graphics.extentGraphicNum;
         geoGraphics.setSingleLegend(graphics.isSingleLegend());
         geoGraphics.setLabelSet(graphics.getLabelSet());
         geoGraphics.setLabelPoints(graphics.getLabelPoints());

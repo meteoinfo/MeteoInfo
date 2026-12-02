@@ -2329,26 +2329,14 @@ public class GraphicFactory {
             graphics.add(new Graphic(pgs, bb));
 
             if (drawError) {
-                //Add error line
+                //Add horizontal error line (caps are drawn by the renderer)
                 double e = error.getDouble(i);
                 pList = new ArrayList<>();
                 pList.add(new Coordinate(x - e, y + height * 0.5));
                 pList.add(new Coordinate(x + e, y + height * 0.5));
-                MultiLineString pls = new MultiLineString();
+                CapLineString pls = new CapLineString();
                 pls.setCoordinates(pList);
-                graphics.add(new Graphic(pls, ebreak));
-                //Add cap
-                pList = new ArrayList<>();
-                pList.add(new Coordinate(x - e, y + height * 0.25));
-                pList.add(new Coordinate(x - e, y + height * 0.75));
-                pls = new MultiLineString();
-                pls.setCoordinates(pList);
-                graphics.add(new Graphic(pls, ebreak));
-                pList = new ArrayList<>();
-                pList.add(new Coordinate(x + e, y + height * 0.25));
-                pList.add(new Coordinate(x + e, y + height * 0.75));
-                pls = new MultiLineString();
-                pls.setCoordinates(pList);
+                pls.setCapLen(bb.getCapSize());
                 graphics.add(new Graphic(pls, ebreak));
             }
             i++;

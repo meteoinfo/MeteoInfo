@@ -69,8 +69,14 @@ public class GeoGraphicCollection extends GraphicCollection {
                 switch (shapeType) {
                     case POLYGON:
                     case MULTI_POLYGON:
-                        dataRow.setValue("data_Low", ((MultiPolygon) graphic.getGeometry()).lowValue);
-                        dataRow.setValue("data_High", ((MultiPolygon) graphic.getGeometry()).highValue);
+                        Geometry geom = graphic.getGeometry();
+                        if (geom instanceof org.meteoinfo.geometry.Polygon) {
+                            dataRow.setValue("data_Low", ((org.meteoinfo.geometry.Polygon) geom).lowValue);
+                            dataRow.setValue("data_High", ((org.meteoinfo.geometry.Polygon) geom).highValue);
+                        } else {
+                            dataRow.setValue("data_Low", ((MultiPolygon) geom).lowValue);
+                            dataRow.setValue("data_High", ((MultiPolygon) geom).highValue);
+                        }
                         break;
                     default:
                         dataRow.setValue("data", graphic.getGeometry().getValue());

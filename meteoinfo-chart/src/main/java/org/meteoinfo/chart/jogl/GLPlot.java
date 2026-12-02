@@ -4812,7 +4812,7 @@ public class GLPlot extends Plot {
             height = 1;
         }
 
-        final float h = (float) width / (float) height;
+        final float h = (float) renderArea.getWidth() / (float) renderArea.getHeight();
         gl.glViewport((int) renderArea.getX(),
                 (int) (height - renderArea.getHeight() - renderArea.getY()),
                 this.width, this.height);

@@ -244,6 +244,9 @@ public class AxesRenderer implements GLEventListener {
         this.plot.updateSurfaceScale(drawable);
         this.lastWidth = width;
         this.lastHeight = height <= 0 ? 1 : height;
+        //Refresh the transform for the current 2-D/3-D view mode: 2-D equal
+        //aspect boxes are sized to the data ratio instead of padding the extent.
+        this.plot.updateTransformExtent();
         // Measure the labels/titles against the outer box so OuterPosition
         // (when active) can be converted into the MATLAB-style plot Position.
         java.awt.image.BufferedImage measure =

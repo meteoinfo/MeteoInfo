@@ -556,13 +556,18 @@ public class Figure {
         }
 
         if (this.plots.size() > 0) {
-            //double zoom = this.getPositionAreaZoom(g, plotArea);
-            //Margin tightInset = this.getPlotsTightInset(g, plotArea);
-            Margin shrink = this.getPlotsShrink(g, plotArea);
+            //GL axes are laid out by the GL renderer during reshape, where the
+            //HiDPI surface scale is known and the areas are kept in device
+            //pixels. Re-running the Java2D layout here would recompute the
+            //position area from the logical AWT area while the tight inset is
+            //still DPI scaled, which shrinks the plot and leaves a large gap
+            //to the colorbar on HiDPI screens.
+            boolean glLayout = this.containsGLPlot();
+            Margin shrink = glLayout ? null : this.getPlotsShrink(g, plotArea);
             for (Plot plot : this.plots) {
                 plot.setAntiAlias(this.antialias);
                 plot.setSymbolAntiAlias(this.symbolAntialias);
-                if (plot.isOuterPosActive()){
+                if (!glLayout && plot.isOuterPosActive()){
                     if (plot.isSubPlot || plot.isSameShrink()) {
                         plot.setPlotShrink(shrink);
                     } else {
@@ -574,8 +579,10 @@ public class Figure {
                     ((AbstractPlot2D) plot).setAntiAlias(this.antialias);
                 }
                 if (plot instanceof Axes) {
-                    Rectangle2D graphArea = plot.getPositionArea();
-                    plot.setGraphArea(graphArea);
+                    if (!glLayout) {
+                        Rectangle2D graphArea = plot.getPositionArea();
+                        plot.setGraphArea(graphArea);
+                    }
                 } else {
                     plot.draw(g, area);
                 }

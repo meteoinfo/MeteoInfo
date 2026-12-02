@@ -8,6 +8,9 @@ import org.meteoinfo.geometry.Coordinate;
 
 public class Transform {
     protected AspectType aspectType = AspectType.AUTO;
+    //Whether the caller sizes the plot box to the data aspect ratio (2-D).
+    //In that case the extent must not be padded to make the ranges equal.
+    protected boolean aspect2D = false;
     protected double xmin, xmax = 1.0, ymin;
     protected double ymax = 1.0, zmin, zmax = 1.0;
     protected Matrix4f transformMatrix = new Matrix4f();
@@ -82,7 +85,7 @@ public class Transform {
         this.zmin = zmin;
         this.zmax = zmax;
 
-        if (this.aspectType != AspectType.AUTO) {
+        if (this.aspectType != AspectType.AUTO && !this.aspect2D) {
             double xRange = xmax - xmin;
             double yRange = ymax - ymin;
             double maxXYRange = xRange > yRange ? xRange : yRange;
@@ -206,6 +209,25 @@ public class Transform {
      */
     public void setAspectType(AspectType value) {
         this.aspectType = value;
+    }
+
+    /**
+     * Get whether the plot box is sized to the data aspect ratio by the caller
+     * (2-D equal aspect) instead of padding the extent.
+     *
+     * @return True when the caller handles the aspect
+     */
+    public boolean isAspect2D() {
+        return this.aspect2D;
+    }
+
+    /**
+     * Set whether the plot box is sized to the data aspect ratio by the caller.
+     *
+     * @param value True when the caller handles the aspect
+     */
+    public void setAspect2D(boolean value) {
+        this.aspect2D = value;
     }
 
     /**

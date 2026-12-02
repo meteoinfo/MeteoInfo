@@ -42,7 +42,7 @@ public class TimeAxis extends Axis implements Cloneable {
      * @param axis Axis
      */
     public TimeAxis(Axis axis) {
-        this(axis.getLabel().getText(), axis.isXAxis());
+        this(axis.getLabel() != null ? axis.getLabel().getText() : "", axis.isXAxis());
         this.autoTick = axis.autoTick;
         this.drawLabel = axis.drawLabel;
         this.drawTickLabel = axis.drawTickLabel;

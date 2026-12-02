@@ -13,6 +13,7 @@ import org.joml.*;
 import org.meteoinfo.chart.*;
 import org.meteoinfo.chart.axis.Axis;
 import org.meteoinfo.chart.axis.LogAxis;
+import org.meteoinfo.chart.axis.PositionType;
 import org.meteoinfo.chart.geo.ProjectUtil;
 import org.meteoinfo.chart.graphic.*;
 import org.meteoinfo.chart.graphic.pipe.Pipe;
@@ -388,11 +389,21 @@ public class Axes extends Plot {
     @Override
     public void setDrawExtent(Extent extent) {
         this.drawExtent = normalizeExtent(extent);
-        this.transform.setExtent(this.drawExtent);
+        this.updateTransformExtent();
 
         if (!this.axesZoom) {
             setAxesExtent(drawExtent);
         }
+    }
+
+    /**
+     * Update the transform extent for the current view mode. 2-D equal-aspect
+     * plots size the plot box to the data ratio, so the extent must not be
+     * padded; 3-D equal scaling still uses the padded extent.
+     */
+    protected void updateTransformExtent() {
+        this.transform.setAspect2D(this.is2D());
+        this.transform.setExtent(this.drawExtent);
     }
 
     /**
@@ -1075,7 +1086,25 @@ public class Axes extends Plot {
                 }
             }
         }
-        return breaks;
+        // Deduplicate by caption (a bar/error-bar collection repeats the
+        // same caption for every element) and drop un-captioned helpers.
+        java.util.List<ColorBreak> result = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (ColorBreak cb : breaks) {
+            String cap = cb.getCaption();
+            if (cap == null || cap.trim().isEmpty()) {
+                continue;
+            }
+            if (seen.contains(cap)) {
+                continue;
+            }
+            seen.add(cap);
+            result.add(cb);
+        }
+        if (result.isEmpty()) {
+            return breaks;
+        }
+        return result;
     }
 
     /**
@@ -1120,6 +1149,19 @@ public class Axes extends Plot {
     public void setAspectType(AspectType value) {
         this.aspectType = value;
         this.transform.setAspectType(this.aspectType);
+        this.alwaysUpdateBuffers = true;
+        //The aspect changes the plot box size, so the layout has to be redone.
+        if (this.drawable != null) {
+            final Axes self = this;
+            this.drawable.invoke(true, new GLRunnable() {
+                @Override
+                public boolean run(GLAutoDrawable drawable) {
+                    self.renderer.reshape(drawable, 0, 0,
+                            drawable.getSurfaceWidth(), drawable.getSurfaceHeight());
+                    return false;
+                }
+            });
+        }
     }
 
     /**
@@ -1790,6 +1832,7 @@ public class Axes extends Plot {
     }
 
     protected void updateExtent() {
+        this.transform.setAspect2D(this.is2D());
         this.transform.setExtent(this.drawExtent);
         this.setAxesExtent(this.drawExtent);
     }
@@ -2081,6 +2124,11 @@ public class Axes extends Plot {
             // Both axes hidden: no plot base either.
             return;
         }
+        if (is2D() && (this.xAxis.getPositionType() == PositionType.DATA
+                || this.yAxis.getPositionType() == PositionType.DATA)) {
+            // Axes placed at a data value: no base frame
+            return;
+        }
         float xMin, xMax, yMin, yMax, zMin;
         xMin = this.transform.xRender(axesExtent.minX);
         xMax = this.transform.xRender(axesExtent.maxX);
@@ -2259,14 +2307,113 @@ public class Axes extends Plot {
             float hPix = wPix / legend.getAspect();
             float left = (float) (parea.getX() + (parea.getWidth() - wPix) / 2.0)
                     + legend.getXShift() * this.dpiScale;
-            float topAwt = (float) (parea.getY() + parea.getHeight())
-                    + 10.0f * this.dpiScale + legend.getYShift() * this.dpiScale;
+            // Place the bar below the x tick labels / axis label, not on them
+            float below = 0;
+            try {
+                java.awt.image.BufferedImage probe = new java.awt.image.BufferedImage(1, 1,
+                        java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                Graphics2D pg = probe.createGraphics();
+                if (this.xAxis.isDrawTickLabel()) {
+                    float th = 0;
+                    for (ChartText tl : this.xAxis.getTickLabels()) {
+                        th = Math.max(th, tl.getTrueDimension(pg).height);
+                    }
+                    below += th + 8.0f * this.dpiScale;
+                }
+                if (this.hasAxisLabel(this.xAxis)) {
+                    below += this.xAxis.getLabel().getTrueDimension(pg).height
+                            + 8.0f * this.dpiScale;
+                }
+                pg.dispose();
+            } catch (Exception ex) {
+                below = 25.0f * this.dpiScale;
+            }
+            // Anchor the horizontal colorbar to the canvas bottom so 2-D and
+            // 3-D views place it at exactly the same screen position.
+            float tickH2 = 0;
+            try {
+                java.awt.image.BufferedImage probe2 = new java.awt.image.BufferedImage(1, 1,
+                        java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                Graphics2D pg2 = probe2.createGraphics();
+                for (ChartText tl : legend.getTickLabels()) {
+                    //The rectangle is in device pixels, text is measured with
+                    //the base font - scale it like the GL renderer does.
+                    tickH2 = Math.max(tickH2, tl.getTrueDimension(pg2).height * this.dpiScale);
+                }
+                pg2.dispose();
+            } catch (Exception ex) {
+                tickH2 = 14.0f * this.dpiScale;
+            }
+            float labelH2 = 0;
+            if (legend.getLabel() != null) {
+                java.awt.image.BufferedImage probe3 = new java.awt.image.BufferedImage(1, 1,
+                        java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                Graphics2D pg3 = probe3.createGraphics();
+                labelH2 = legend.getLabel().getTrueDimension(pg3).height * this.dpiScale;
+                pg3.dispose();
+            }
+            float tailH = tickH2 + labelH2 + 32.0f * this.dpiScale;
+            float topAwt = this.canvasHeight - hPix - tailH
+                    + legend.getYShift() * this.dpiScale;
+            if (this.is2D()) {
+                float minTop = (float) (parea.getY() + parea.getHeight())
+                        + 4.0f * this.dpiScale + legend.getYShift() * this.dpiScale;
+                if (topAwt < minTop) {
+                    topAwt = minTop;
+                }
+            }
             return this.toPixelRect(left, topAwt, wPix, hPix);
         }
         float hPix = (float) (parea.getHeight() * shrink);
         float wPix = hPix / legend.getAspect();
-        float left = (float) (parea.getX() + parea.getWidth()) + 10.0f * this.dpiScale
-                + legend.getXShift() * this.dpiScale;
+        // Anchor the vertical bar to the canvas right edge so the 2-D and 3-D
+        // views agree (the 3-D plot area fills the whole canvas).
+        float tickW = 0;
+        try {
+            java.awt.image.BufferedImage probeV = new java.awt.image.BufferedImage(1, 1,
+                    java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D pgV = probeV.createGraphics();
+            for (ChartText tl : legend.getTickLabels()) {
+                tickW = Math.max(tickW, tl.getTrueDimension(pgV).width * this.dpiScale);
+            }
+            pgV.dispose();
+        } catch (Exception ex) {
+            tickW = 20.0f * this.dpiScale;
+        }
+        if (tickW <= 0 && legend.getLegendScheme() != null) {
+            //Auto tick labels are produced from the legend breaks while the
+            //bar is drawn, so the label list can be empty here. Use the same
+            //template width as the tight inset, otherwise the bar is pushed
+            //against the canvas edge and the labels are clipped.
+            Font tickFont = legend.getTickLabelFont();
+            if (tickFont == null) {
+                tickFont = this.xAxis.getTickLabelFont();
+            }
+            java.awt.image.BufferedImage probeT = new java.awt.image.BufferedImage(1, 1,
+                    java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D pgT = probeT.createGraphics();
+            FontMetrics fm = pgT.getFontMetrics(tickFont);
+            tickW = fm.stringWidth("000") * this.dpiScale;
+            pgT.dispose();
+        }
+        float labelW = 0;
+        if (legend.getLabel() != null) {
+            java.awt.image.BufferedImage probeL = new java.awt.image.BufferedImage(1, 1,
+                    java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D pgL = probeL.createGraphics();
+            labelW = legend.getLabel().getTrueDimension(pgL).height * this.dpiScale;
+            pgL.dispose();
+        }
+        float rightEdge = (float) (this.renderArea.getX() + this.renderArea.getWidth());
+        float left = rightEdge - wPix - tickW - labelW
+                - 14.0f * this.dpiScale + legend.getXShift() * this.dpiScale;
+        if (this.is2D()) {
+            float minLeft = (float) (parea.getX() + parea.getWidth())
+                    + 6.0f * this.dpiScale + legend.getXShift() * this.dpiScale;
+            if (left < minLeft) {
+                left = minLeft;
+            }
+        }
         float topAwt = (float) (parea.getY() + (parea.getHeight() - hPix) / 2.0);
         return this.toPixelRect(left, topAwt, wPix, hPix);
     }
@@ -2361,6 +2508,11 @@ public class Axes extends Plot {
     protected void drawBox(GL2 gl) {
         if (is2D() && !this.xAxis.isVisible() && !this.yAxis.isVisible()) {
             // Both axes hidden: no plot frame either.
+            return;
+        }
+        if (is2D() && (this.xAxis.getPositionType() == PositionType.DATA
+                || this.yAxis.getPositionType() == PositionType.DATA)) {
+            // Axes placed at a data value (e.g. the origin) do not use the box
             return;
         }
         float xMin, xMax, yMin, yMax, zMin, zMax;
@@ -2723,6 +2875,11 @@ public class Axes extends Plot {
             } else {
                 y = yMin;
             }
+            // Position the x axis at a data value (e.g. y = 0)
+            if (is2D() && this.xAxis.getPositionType() == PositionType.DATA) {
+                float py = (float) this.transform.yRender((float) this.xAxis.getPosition());
+                y = Math.max(Math.min(yMin, yMax), Math.min(Math.max(yMin, yMax), py));
+            }
             rgba = this.xAxis.getLineColor().getRGBComponents(null);
             gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
             gl.glLineWidth(this.xAxis.getLineWidth() * this.dpiScale);
@@ -2753,7 +2910,7 @@ public class Axes extends Plot {
                 // Tick lines point outward by default, inward when tickin=True
                 boolean xTickIn = this.xAxis.isInsideTick();
                 float yTick = xTickIn ? (y > center.y ? y - tickLen : y + tickLen) : y1;
-                float labelGap = 4.0f * this.dpiScale;
+                float labelGap = (is2D() && this.xAxis.getPositionType() == PositionType.DATA ? 10.0f : 4.0f) * this.dpiScale;
                 if (is2D()) {
                     xAlign = XAlign.CENTER;
                     yAlign = YAlign.TOP;
@@ -2838,7 +2995,7 @@ public class Axes extends Plot {
                         if (is2D()) {
                             float xLabelHeight = Math.max(strHeight,
                                     this.xAxis.getTickLabelFont().getSize2D());
-                            yShift = -(labelGap + xLabelHeight + 5.0f * this.dpiScale);
+                            yShift = -(labelGap + xLabelHeight + 2.0f * this.dpiScale);
                         } else {
                             strWidth += this.tickSpace * this.dpiScale;
                             yShift = -strWidth;
@@ -2868,6 +3025,11 @@ public class Axes extends Plot {
             } else {
                 x = xMax;
             }
+            // Position the y axis at a data value (e.g. x = 0)
+            if (is2D() && this.yAxis.getPositionType() == PositionType.DATA) {
+                float px = (float) this.transform.xRender((float) this.yAxis.getPosition());
+                x = Math.max(Math.min(xMin, xMax), Math.min(Math.max(xMin, xMax), px));
+            }
             rgba = this.yAxis.getLineColor().getRGBComponents(null);
             gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
             gl.glLineWidth(this.yAxis.getLineWidth() * this.dpiScale);
@@ -2894,7 +3056,7 @@ public class Axes extends Plot {
                 // Tick lines point outward by default, inward when tickin=True
                 boolean yTickIn = this.yAxis.isInsideTick();
                 float xTick = yTickIn ? (x > center.x ? x - tickLen : x + tickLen) : x1;
-                float labelGap = 4.0f * this.dpiScale;
+                float labelGap = (is2D() && this.xAxis.getPositionType() == PositionType.DATA ? 10.0f : 4.0f) * this.dpiScale;
                 if (is2D()) {
                     xAlign = XAlign.RIGHT;
                     yAlign = YAlign.CENTER;
@@ -2979,7 +3141,7 @@ public class Axes extends Plot {
                         if (is2D()) {
                             yShift = strWidth + labelGap
                                     + this.tickSpace * this.dpiScale
-                                    + 5.0f * this.dpiScale;
+                                    + 12.0f * this.dpiScale;
                         } else {
                             strWidth += this.tickSpace * this.dpiScale;
                             yShift = -strWidth;
@@ -4355,26 +4517,43 @@ public class Axes extends Plot {
             }
             dx /= len;
             dy /= len;
-            float hl = this.screenSizedLength(x1, y1, headLengthPix);
-            float hw = this.screenSizedLength(x1, y1, headWidthPix);
-            float tipX = x1 + dx * hl * overhang;
-            float tipY = y1 + dy * hl * overhang;
-            float baseX = tipX - dx * hl;
-            float baseY = tipY - dy * hl;
+            float hl = this.screenLengthToData(x1, y1, dx, dy, headLengthPix);
+            float hw = this.screenLengthToData(x1, y1, -dy, dx, headWidthPix);
+            // Arrow tip stays exactly on the target point; overhang only sweeps
+            // the barbs backwards (matplotlib-style)
+            float tipX = x1;
+            float tipY = y1;
+            // overhang sweeps the barbs backwards; overhang == 1 means the
+            // head is not filled at all (matplotlib semantics): only the two
+            // barb lines are drawn.
+            boolean openHead = overhang >= 1.0f;
+            float backScale = openHead ? 1.0f : (1.0f + overhang);
+            float baseX = tipX - dx * hl * backScale;
+            float baseY = tipY - dy * hl * backScale;
             float px = -dy * hw * 0.5f;
             float py = dx * hw * 0.5f;
-            gl.glColor4f(frgba[0], frgba[1], frgba[2], frgba[3]);
-            gl.glBegin(GL2.GL_POLYGON);
-            gl.glVertex3f(tipX, tipY, 0.0f);
-            gl.glVertex3f(baseX + px, baseY + py, 0.0f);
-            gl.glVertex3f(baseX - px, baseY - py, 0.0f);
-            gl.glEnd();
-            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
-            gl.glBegin(GL2.GL_LINE_LOOP);
-            gl.glVertex3f(tipX, tipY, 0.0f);
-            gl.glVertex3f(baseX + px, baseY + py, 0.0f);
-            gl.glVertex3f(baseX - px, baseY - py, 0.0f);
-            gl.glEnd();
+            if (openHead) {
+                gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+                gl.glBegin(GL2.GL_LINES);
+                gl.glVertex3f(tipX, tipY, 0.0f);
+                gl.glVertex3f(baseX + px, baseY + py, 0.0f);
+                gl.glVertex3f(tipX, tipY, 0.0f);
+                gl.glVertex3f(baseX - px, baseY - py, 0.0f);
+                gl.glEnd();
+            } else {
+                gl.glColor4f(frgba[0], frgba[1], frgba[2], frgba[3]);
+                gl.glBegin(GL2.GL_POLYGON);
+                gl.glVertex3f(tipX, tipY, 0.0f);
+                gl.glVertex3f(baseX + px, baseY + py, 0.0f);
+                gl.glVertex3f(baseX - px, baseY - py, 0.0f);
+                gl.glEnd();
+                gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+                gl.glBegin(GL2.GL_LINE_LOOP);
+                gl.glVertex3f(tipX, tipY, 0.0f);
+                gl.glVertex3f(baseX + px, baseY + py, 0.0f);
+                gl.glVertex3f(baseX - px, baseY - py, 0.0f);
+                gl.glEnd();
+            }
         }
     }
 
@@ -4582,6 +4761,14 @@ public class Axes extends Plot {
                         polygonRender.setRotateModelView(this.modelViewMatrixR);
                         polygonRender.draw();
                         break;*/
+                    case LINESTRING:
+                    case MULTI_LINESTRING:
+                        if (graphic.getGraphicN(0).getGeometry() instanceof PipeShape) {
+                            this.drawPipe(gl, graphic);
+                        } else {
+                            this.drawLineString(gl, graphic);
+                        }
+                        break;
                     case WIND_ARROW:
                         if (!this.renderMap.containsKey(graphic)) {
                             registerRender(graphic, new QuiverRender(gl, (GraphicCollection) graphic));
@@ -4595,10 +4782,19 @@ public class Axes extends Plot {
                         quiverRender.draw();
                         break;
                     default:
+                        BarBreak barBreak = graphic.getLegendBreak() instanceof BarBreak
+                                ? (BarBreak) graphic.getLegendBreak() : null;
                         for (int i = 0; i < graphic.getNumGraphics(); i++) {
                             Graphic gg = graphic.getGraphicN(i);
                             if (gg instanceof TriMeshGraphic) {
                                 this.drawTriMeshGraphic(gl, (TriMeshGraphic) gg);
+                            } else if (barBreak != null
+                                    && gg.getGeometry() instanceof MultiLineString
+                                    && gg.getNumPoints() == 2) {
+                                this.drawBarErrorBar(gl, gg, barBreak);
+                            } else if (gg.getGeometry() instanceof MultiLineString
+                                    || gg.getGeometry() instanceof LineString) {
+                                this.drawLineString(gl, gg);
                             } else {
                                 this.drawGraphic(gl, gg);
                             }
@@ -4609,6 +4805,7 @@ public class Axes extends Plot {
         }
 
         if (graphic instanceof GraphicCollection) {
+            this.drawCollectionLabels(gl, (GraphicCollection) graphic);
             if (lightEnabled && !((GraphicCollection)graphic).isUsingLight()) {
                 this.lighting.start(gl);
             }
@@ -4617,6 +4814,33 @@ public class Axes extends Plot {
 
     protected void drawGraphic(GL2 gl, Graphic graphic) {
         Geometry shape = graphic.getGraphicN(0).getGeometry();
+        // A collection may mix geometry types (e.g. box plots: boxes, median/
+        // whisker lines and outlier points).  The fast batch renderers only
+        // handle a single type, so draw such collections child by child.
+        if (graphic instanceof GraphicCollection) {
+            GraphicCollection gc = (GraphicCollection) graphic;
+            if (gc.getNumGraphics() > 1) {
+                GeometryType firstType = gc.getGraphicN(0).getGeometry().getGeometryType();
+                boolean mixed = false;
+                for (int i = 1; i < gc.getNumGraphics(); i++) {
+                    if (gc.getGraphicN(i).getGeometry().getGeometryType() != firstType) {
+                        mixed = true;
+                        break;
+                    }
+                }
+                if (mixed) {
+                    for (Graphic child : gc.getGraphics()) {
+                        Geometry cg = child.getGeometry();
+                        if (cg instanceof MultiLineString || cg instanceof LineString) {
+                            this.drawLineString(gl, child);
+                        } else {
+                            this.drawGraphic(gl, child);
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         switch (shape.getGeometryType()) {
             case POINT:
             case MULTI_POINT:
@@ -4646,7 +4870,7 @@ public class Axes extends Plot {
                             this.drawStreamline(gl, graphic);
                         }
                     } else {
-                        if (shape instanceof PipeShape) {
+                        if (graphic.getGraphicN(0).getGeometry() instanceof PipeShape) {
                             this.drawPipe(gl, graphic);
                         } else {
                             this.drawLineString(gl, graphic);
@@ -4682,6 +4906,134 @@ public class Axes extends Plot {
         }
     }
 
+    /**
+     * Draw the label points of a graphic collection (contour labels etc.).
+     */
+    private void drawCollectionLabels(GL2 gl, GraphicCollection gc) {
+        java.util.List<Graphic> labelPoints;
+        try {
+            labelPoints = gc.getLabelPoints();
+        } catch (Exception e) {
+            return;
+        }
+        if (labelPoints == null || labelPoints.isEmpty()) {
+            return;
+        }
+        LabelSet ls = gc.getLabelSet();
+        if (ls != null && !ls.isDrawLabels()) {
+            return;
+        }
+        // Labels are drawn in screen coordinates, so the data-space clip
+        // planes (enabled while drawing the contours) would clip them away.
+        boolean clip = this.clipPlane;
+        if (clip) {
+            this.disableClipPlane(gl);
+        }
+        //Clip the labels to the axes frame (like the contour lines) so labels
+        //placed outside the current xlim/ylim do not spill over the margins.
+        //Nested label collections inherit the scissor rectangle of the outer
+        //call instead of replacing it.
+        boolean clipLabels = this.is2D() && this.positionArea != null
+                && this.canvasHeight > 0
+                && this.positionArea.getWidth() > 1 && this.positionArea.getHeight() > 1
+                && !gl.glIsEnabled(GL.GL_SCISSOR_TEST);
+        if (clipLabels) {
+            gl.glEnable(GL.GL_SCISSOR_TEST);
+            gl.glScissor((int) Math.round(this.positionArea.getX()),
+                    (int) Math.round(this.canvasHeight - this.positionArea.getY()
+                            - this.positionArea.getHeight()),
+                    (int) Math.round(this.positionArea.getWidth()),
+                    (int) Math.round(this.positionArea.getHeight()));
+        }
+        gl.glDepthFunc(GL.GL_ALWAYS);
+        for (Graphic lp : labelPoints) {
+        java.util.List<Rectangle2D> usedRects = new java.util.ArrayList<>();
+            Geometry geom = lp.getGeometry();
+            if (!(geom instanceof Point)) {
+                continue;
+            }
+            Coordinate p = (Coordinate) ((Point) geom).getCoordinate();
+            if (Double.isNaN(p.x) || Double.isNaN(p.y)) {
+                continue;
+            }
+            ColorBreak cb = lp.getLegendBreak();
+            if (!(cb instanceof LabelBreak)) {
+                continue;
+            }
+            LabelBreak lb = (LabelBreak) cb;
+            String text = lb.getText();
+            if (text == null || text.isEmpty()) {
+                continue;
+            }
+            Font font = lb.getFont();
+            Color color = lb.getColor();
+            if (ls != null && !ls.isColorByLegend() && ls.getLabelColor() != null) {
+                color = ls.getLabelColor();
+            }
+            if (color == null) {
+                color = Color.BLACK;
+            }
+            XAlign xa = XAlign.CENTER;
+            if (lb.getAlignType() == AlignType.LEFT) {
+                xa = XAlign.LEFT;
+            } else if (lb.getAlignType() == AlignType.RIGHT) {
+                xa = XAlign.RIGHT;
+            }
+            float angle = lb.getAngle();
+            float xs = lb.getXShift();
+            float ys = lb.getYShift();
+            if (ls != null && ls.isAvoidCollision()) {
+                this.updateTextRender(font);
+                textRenderer.beginRendering(this.width, this.height);
+                Rectangle2D tb = textRenderer.getBounds(text);
+                textRenderer.endRendering();
+                Vector2f sc2 = this.toScreen((float) p.x, (float) p.y, 0.0f);
+                double w = tb.getWidth() + 2.0;
+                double h = tb.getHeight() + 2.0;
+                double x0 = sc2.x + xs - w * 0.5;
+                double y0 = sc2.y + ys - h * 0.5;
+                Rectangle2D lr = new Rectangle2D.Double(x0, y0, w, h);
+                boolean cross = false;
+                for (Rectangle2D r : usedRects) {
+                    if (r.intersects(lr)) {
+                        cross = true;
+                        break;
+                    }
+                }
+                if (cross) {
+                    continue;
+                }
+                usedRects.add(lr);
+            }
+            if (!this.is2D()) {
+                // Keep the label in the contour plane in 3-D views
+                double zz = Double.isNaN(p.z) ? this.axesExtent.minZ : p.z;
+                this.updateTextRender(font);
+                float rx = (float) this.transform.xRender(p.x);
+                float ry = (float) this.transform.yRender(p.y);
+                float rz = (float) this.transform.zRender(zz);
+                Vector2f sp3 = this.toScreen(rx, ry, rz);
+                Color bgc = (ls != null && ls.isDrawShadow()) ? ls.getShadowColor() : null;
+                this.drawLabelQuad3D(gl, text, font, color, bgc, rx, ry, rz);
+                continue;
+            }
+            if (ls != null && ls.isDrawShadow() && ls.getShadowColor() != null) {
+                // Shadow color fills the label background box
+                this.drawTextBackground(gl, text, font, ls.getShadowColor(),
+                        (float) p.x, (float) p.y, xa, YAlign.CENTER, angle, xs, ys);
+            }
+            this.drawString(gl, text, font, color, (float) p.x, (float) p.y, 0.0f,
+                    xa, YAlign.CENTER, angle, xs, ys);
+        }
+        if (clipLabels) {
+            gl.glDisable(GL.GL_SCISSOR_TEST);
+        }
+        if (clip) {
+            this.enableClipPlane(gl);
+        }
+        gl.glDepthFunc(GL2.GL_LEQUAL);
+    }
+
     protected void drawText(GL2 gl, ChartText3D text) {
         Vector3f xyz = new Vector3f((float) text.getX(), (float) text.getY(), (float) text.getZ());
         this.updateTextRender(text.getFont());
@@ -4705,29 +5057,126 @@ public class Axes extends Plot {
         if (isDraw) {
             Point shape = (Point) graphic.getGeometry();
             PointBreak pb = (PointBreak) graphic.getLegendBreak();
-            float[] rgba = pb.getColor().getRGBComponents(null);
-            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
-            gl.glPointSize(pb.getSize() * this.dpiScale);
-            gl.glBegin(GL2.GL_POINTS);
             Coordinate p = (Coordinate) shape.getCoordinate();
-            gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
-            gl.glEnd();
+            this.drawPointSymbol(gl, p, pb);
         }
     }
 
     private void drawPoints(GL2 gl, Graphic graphic) {
-        PointBreak pb = (PointBreak) graphic.getGraphicN(0).getLegendBreak();
-        gl.glPointSize(pb.getSize() * this.dpiScale);
-        gl.glBegin(GL2.GL_POINTS);
         for (Graphic gg : ((GraphicCollection) graphic).getGraphics()) {
             Point shape = (Point) gg.getGeometry();
-            pb = (PointBreak) gg.getLegendBreak();
-            float[] rgba = pb.getColor().getRGBComponents(null);
-            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            PointBreak pb = (PointBreak) gg.getLegendBreak();
             Coordinate p = (Coordinate) shape.getCoordinate();
-            gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+            this.drawPointSymbol(gl, p, pb);
         }
-        gl.glEnd();
+    }
+
+    /**
+     * Draw one point symbol honouring the point style (matplotlib markers).
+     */
+    private void drawPointSymbol(GL2 gl, Coordinate p, PointBreak pb) {
+        if (p == null || pb == null) {
+            return;
+        }
+        float x = this.transform.xRender(p.x);
+        float y = this.transform.yRender(p.y);
+        float z = Double.isNaN(p.z) ? 0.0f : this.transform.zRender(p.z);
+        Color color = pb.getColor() != null ? pb.getColor() : Color.BLACK;
+        float[] rgba = color.getRGBComponents(null);
+        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        float size = Math.max(2.0f, pb.getSize()) * this.dpiScale;
+        PointStyle style = pb.getStyle();
+        if (style == null) {
+            gl.glPointSize(size);
+            gl.glBegin(GL2.GL_POINTS);
+            gl.glVertex3f(x, y, z);
+            gl.glEnd();
+            return;
+        }
+        float hx = this.screenLengthToData(x, y, 1.0f, 0.0f, size) * 0.5f;
+        float hy = this.screenLengthToData(x, y, 0.0f, 1.0f, size) * 0.5f;
+        switch (style) {
+            case PLUS:
+            case X_CROSS:
+            case MINUS: {
+                gl.glLineWidth(Math.max(1.0f, pb.getOutlineSize()) * this.dpiScale);
+                gl.glLineWidth(Math.max(1.0f, pb.getOutlineSize()) * this.dpiScale);
+                gl.glBegin(GL2.GL_LINES);
+                if (style == PointStyle.PLUS) {
+                    gl.glVertex3f(x - hx, y, z);
+                    gl.glVertex3f(x + hx, y, z);
+                    gl.glVertex3f(x, y - hy, z);
+                    gl.glVertex3f(x, y + hy, z);
+                } else if (style == PointStyle.MINUS) {
+                    gl.glVertex3f(x - hx, y, z);
+                    gl.glVertex3f(x + hx, y, z);
+                } else {
+                    gl.glVertex3f(x - hx, y - hy, z);
+                    gl.glVertex3f(x + hx, y + hy, z);
+                    gl.glVertex3f(x - hx, y + hy, z);
+                    gl.glVertex3f(x + hx, y - hy, z);
+                }
+                gl.glEnd();
+                break;
+            }
+            case CIRCLE:
+            case DOUBLE_CIRCLE:
+            case CIRCLE_STAR:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 16, 0, pb);
+                break;
+            case SQUARE:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 4, 0, pb);
+                break;
+            case DIAMOND:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 4, Math.PI / 4, pb);
+                break;
+            case UP_TRIANGLE:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 3, Math.PI / 2, pb);
+                break;
+            case DOWN_TRIANGLE:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 3, -Math.PI / 2, pb);
+                break;
+            case PENTAGON:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 5, Math.PI / 2, pb);
+                break;
+            case STAR:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 10, Math.PI / 2, pb);
+                break;
+            default:
+                gl.glPointSize(size);
+                gl.glBegin(GL2.GL_POINTS);
+                gl.glVertex3f(x, y, z);
+                gl.glEnd();
+                break;
+        }
+    }
+
+    private void drawPointPolygon(GL2 gl, float x, float y, float z, float hx, float hy,
+            int sides, double startAngle, PointBreak pb) {
+        if (pb.isDrawFill()) {
+            Color fill = pb.getColor() != null ? pb.getColor() : Color.BLACK;
+            float[] rgba = fill.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glBegin(GL2.GL_POLYGON);
+            for (int i = 0; i < sides; i++) {
+                double a = startAngle + 2 * Math.PI * i / sides;
+                gl.glVertex3f(x + hx * (float) Math.cos(a), y + hy * (float) Math.sin(a), z);
+            }
+            gl.glEnd();
+        }
+        if (pb.isDrawOutline()) {
+            Color line = pb.getOutlineColor() != null ? pb.getOutlineColor()
+                    : (pb.getColor() != null ? pb.getColor() : Color.BLACK);
+            float[] rgba = line.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glLineWidth(Math.max(1.0f, pb.getOutlineSize()) * this.dpiScale);
+            gl.glBegin(GL2.GL_LINE_LOOP);
+            for (int i = 0; i < sides; i++) {
+                double a = startAngle + 2 * Math.PI * i / sides;
+                gl.glVertex3f(x + hx * (float) Math.cos(a), y + hy * (float) Math.sin(a), z);
+            }
+            gl.glEnd();
+        }
     }
 
     private void drawSphere(GL2 gl, Graphic graphic) {
@@ -4896,7 +5345,349 @@ public class Axes extends Plot {
         gl.glEnable(GL_DEPTH_TEST);
     }
 
+    /**
+     * Draw a bar error bar with caps using the bar break settings.
+     *
+     * @param gl GL context
+     * @param graphic Two-point vertical error line
+     * @param bb Bar break
+     */
+    /**
+     * Convert a screen pixel length to data units along a direction.
+     *
+     * @param x Data x
+     * @param y Data y
+     * @param ux Direction x (unit)
+     * @param uy Direction y (unit)
+     * @param pixels Length in pixels
+     * @return Length in data units
+     */
+    private float screenLengthToData(float x, float y, float ux, float uy, float pixels) {
+        Vector2f p0 = this.toScreen(x, y, 0.0f);
+        Vector2f p1 = this.toScreen(x + ux, y + uy, 0.0f);
+        float d = (float) Math.sqrt((p1.x - p0.x) * (p1.x - p0.x)
+                + (p1.y - p0.y) * (p1.y - p0.y));
+        return d < 1.0e-5f ? pixels : pixels / d;
+    }
+
+    /**
+     * Draw a filled background rectangle behind a text label.
+     */
+    /**
+     * Draw a label (text + background fill) as a textured quad in the 3-D
+     * scene, so it stays in the contour plane when the view rotates.
+     */
+    /**
+     * Draw a label at screen coordinates with an optional filled background.
+     */
+    private void drawLabelScreen(GL2 gl, String text, Font font, Color textColor,
+            Color bgColor, float sx, float sy) {
+        Font dpiFont = getDpiFont(font);
+        BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D pg = probe.createGraphics();
+        FontMetrics fm = pg.getFontMetrics(dpiFont);
+        pg.dispose();
+        float pad = 2.0f * this.dpiScale;
+        float w = fm.stringWidth(text);
+        float asc = fm.getAscent();
+        float desc = fm.getDescent();
+        float baseY = sy - (asc - desc) * 0.5f;
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        glu.gluOrtho2D(0, width, 0, height);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        if (bgColor != null) {
+            float[] rgba = bgColor.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            float left = sx - w * 0.5f - pad;
+            float low = baseY - desc - pad;
+            gl.glBegin(GL2.GL_QUADS);
+            gl.glVertex3f(left, low, 0.0f);
+            gl.glVertex3f(left + w + pad * 2, low, 0.0f);
+            gl.glVertex3f(left + w + pad * 2, low + asc + desc + pad * 2, 0.0f);
+            gl.glVertex3f(left, low + asc + desc + pad * 2, 0.0f);
+            gl.glEnd();
+        }
+        gl.glEnable(GL.GL_DEPTH_TEST);
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
+        this.updateTextRender(font);
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        textRenderer.beginRendering(this.width, this.height);
+        textRenderer.setColor(textColor == null ? Color.BLACK : textColor);
+        textRenderer.setSmoothing(true);
+        textRenderer.draw(text, (int) (sx - w * 0.5f), (int) (baseY - desc));
+        textRenderer.endRendering();
+        gl.glEnable(GL.GL_DEPTH_TEST);
+    }
+    private void drawLabelQuad3D(GL2 gl, String text, Font font, Color textColor,
+            Color bgColor, float rx, float ry, float rz) {
+        Font dpiFont = getDpiFont(font);
+        BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D pg = probe.createGraphics();
+        FontMetrics fm = pg.getFontMetrics(dpiFont);
+        pg.dispose();
+        int pad = (int) Math.ceil(2.0 * this.dpiScale);
+        int iw = Math.max(1, fm.stringWidth(text) + pad * 2);
+        int ih = Math.max(1, fm.getAscent() + fm.getDescent() + pad * 2);
+        BufferedImage image = new BufferedImage(iw, ih, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = image.createGraphics();
+        g2.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g2.setColor(bgColor);
+        g2.fillRect(0, 0, iw, ih);
+        g2.setFont(dpiFont);
+        g2.setColor(textColor == null ? Color.BLACK : textColor);
+        g2.drawString(text, pad, pad + fm.getAscent());
+        g2.dispose();
+
+        Vector2f p0 = this.toScreen(rx, ry, rz);
+        Vector2f px = this.toScreen(rx + 1.0f, ry, rz);
+        Vector2f py = this.toScreen(rx, ry + 1.0f, rz);
+        float lenX = (float) Math.sqrt((px.x - p0.x) * (px.x - p0.x)
+                + (px.y - p0.y) * (px.y - p0.y));
+        float lenY = (float) Math.sqrt((py.x - p0.x) * (py.x - p0.x)
+                + (py.y - p0.y) * (py.y - p0.y));
+        float per = (lenX + lenY) * 0.5f;
+        if (per < 1.0e-5f) {
+            return;
+        }
+        // Uniform scale keeps the text aspect ratio in the projected plane
+        float halfW = iw / per * 0.5f;
+        float halfH = ih / per * 0.5f;
+        gl.glEnable(GL2.GL_TEXTURE_2D);
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        gl.glMatrixMode(GL.GL_TEXTURE);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        Texture texture = AWTTextureIO.newTexture(gl.getGLProfile(), image, true);
+        gl.glBindTexture(GL2.GL_TEXTURE_2D, texture.getTextureObject(gl));
+        gl.glBegin(GL2.GL_QUADS);
+        gl.glTexCoord2f(0.0f, 1.0f);
+        gl.glVertex3f(rx - halfW, ry - halfH, rz);
+        gl.glTexCoord2f(1.0f, 1.0f);
+        gl.glVertex3f(rx + halfW, ry - halfH, rz);
+        gl.glTexCoord2f(1.0f, 0.0f);
+        gl.glVertex3f(rx + halfW, ry + halfH, rz);
+        gl.glTexCoord2f(0.0f, 0.0f);
+        gl.glVertex3f(rx - halfW, ry + halfH, rz);
+        gl.glEnd();
+        gl.glBindTexture(GL2.GL_TEXTURE_2D, 0);
+        gl.glDisable(GL2.GL_TEXTURE_2D);
+        gl.glMatrixMode(GL.GL_TEXTURE);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glEnable(GL.GL_DEPTH_TEST);
+    }
+    private void drawTextBackground(GL2 gl, String text, Font font, Color color,
+            float vx, float vy, XAlign xa, YAlign ya, float angle, float xs, float ys) {
+        this.updateTextRender(font);
+        textRenderer.beginRendering(this.width, this.height);
+        Rectangle2D tb = textRenderer.getBounds(text);
+        textRenderer.endRendering();
+        float padX = 2.0f * this.dpiScale;
+        float padY = 1.0f * this.dpiScale;
+        float w = (float) tb.getWidth();
+        float inkH = (float) tb.getHeight();
+        float inkY = (float) tb.getY();
+        float h = inkH;
+        Vector2f sc = this.toScreen(vx, vy, 0.0f);
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        glu.gluOrtho2D(0, width, 0, height);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glTranslatef(sc.x, sc.y, 0.0f);
+        if (angle != 0) {
+            gl.glRotatef(angle, 0.0f, 0.0f, 1.0f);
+        }
+        float bx = 0;
+        float by = 0;
+        switch (xa) {
+            case CENTER:
+                bx -= w * 0.5f;
+                break;
+            case RIGHT:
+                bx -= w;
+                break;
+            default:
+                break;
+        }
+        switch (ya) {
+            case CENTER:
+                by -= h * 0.5f;
+                break;
+            case TOP:
+                by -= h;
+                break;
+            default:
+                break;
+        }
+        bx += xs;
+        by += ys;
+        float[] rgba = color.getRGBComponents(null);
+        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        gl.glBegin(GL2.GL_QUADS);
+        gl.glVertex3f(bx - padX, by - padY, 0.0f);
+        gl.glVertex3f(bx + w + padX, by - padY, 0.0f);
+        gl.glVertex3f(bx + w + padX, by + inkH + padY, 0.0f);
+        gl.glVertex3f(bx - padX, by + inkH + padY, 0.0f);
+        gl.glEnd();
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
+    }
+    /**
+     * Draw a label with a filled background box, rendered as one texture so
+     * the text stays centered in its box (shadow color = box fill).
+     */
+    private void drawLabelImage(GL2 gl, String text, Font font, Color textColor,
+            Color bgColor, float vx, float vy, XAlign xa, YAlign ya, float angle,
+            float xs, float ys) {
+        Font dpiFont = getDpiFont(font);
+        BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D pg = probe.createGraphics();
+        FontMetrics fm = pg.getFontMetrics(dpiFont);
+        pg.dispose();
+        int textW = fm.stringWidth(text);
+        int ascend = fm.getAscent();
+        int descend = fm.getDescent();
+        int pad = (int) Math.ceil(2.0 * this.dpiScale);
+        int iw = Math.max(1, textW + pad * 2);
+        int ih = Math.max(1, ascend + descend + pad * 2);
+        BufferedImage image = new BufferedImage(iw, ih, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = image.createGraphics();
+        g2.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g2.setColor(bgColor);
+        g2.fillRect(0, 0, iw, ih);
+        g2.setFont(dpiFont);
+        g2.setColor(textColor == null ? Color.BLACK : textColor);
+        g2.drawString(text, pad, pad + ascend);
+        g2.dispose();
+        // Flip vertically: the texture path maps the image top to the quad bottom
+        BufferedImage flipped = new BufferedImage(iw, ih, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D fg = flipped.createGraphics();
+        fg.drawImage(image, 0, 0, iw, ih, 0, ih, iw, 0, null);
+        fg.dispose();
+        image = flipped;
+
+        Vector2f sc = this.toScreen(vx, vy, 0.0f);
+        gl.glPushAttrib(GL2.GL_ENABLE_BIT | GL2.GL_TEXTURE_BIT | GL2.GL_TRANSFORM_BIT);
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        gl.glDisable(GL.GL_CULL_FACE);
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        glu.gluOrtho2D(0, width, 0, height);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glTranslatef(sc.x, sc.y, 0.0f);
+        if (angle != 0) {
+            gl.glRotatef(angle, 0.0f, 0.0f, 1.0f);
+        }
+        float bx = 0;
+        float by = 0;
+        switch (xa) {
+            case CENTER:
+                bx -= iw * 0.5f;
+                break;
+            case RIGHT:
+                bx -= iw;
+                break;
+            default:
+                break;
+        }
+        switch (ya) {
+            case CENTER:
+                by -= ih * 0.5f;
+                break;
+            case TOP:
+                by -= ih;
+                break;
+            default:
+                break;
+        }
+        bx += xs;
+        by += ys;
+        Rectangle2D rect = new Rectangle2D.Float(bx, by, iw, ih);
+        gl.glMatrixMode(GL.GL_TEXTURE);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        Texture texture = AWTTextureIO.newTexture(gl.getGLProfile(), image, true);
+        this.drawTexture(gl, texture, rect, angle);
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL.GL_TEXTURE);
+        gl.glPopMatrix();
+        gl.glPopAttrib();
+    }
+    private void drawBarErrorBar(GL2 gl, Graphic graphic, BarBreak bb) {
+        MultiLineString mls = (MultiLineString) graphic.getGeometry();
+        if (mls.getPolylines().isEmpty()) {
+            return;
+        }
+        java.util.List<Coordinate> ps = mls.getPolylines().get(0).getCoordinates();
+        if (ps.size() < 2) {
+            return;
+        }
+        float x0 = this.transform.xRender(ps.get(0).x);
+        float y0 = this.transform.yRender(ps.get(0).y);
+        float x1 = this.transform.xRender(ps.get(1).x);
+        float y1 = this.transform.yRender(ps.get(1).y);
+        Color c = bb.getErrorColor() != null ? bb.getErrorColor()
+                : (bb.getColor() != null ? bb.getColor() : Color.BLACK);
+        float[] rgba = c.getRGBComponents(null);
+        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        gl.glLineWidth(Math.max(1.0f, bb.getErrorSize()) * this.dpiScale);
+        // error line
+        gl.glBegin(GL2.GL_LINES);
+        gl.glVertex3f(x0, y0, 0.0f);
+        gl.glVertex3f(x1, y1, 0.0f);
+        gl.glEnd();
+        // caps perpendicular to the error line (works for horizontal and vertical bars)
+        float capPix = bb.getCapSize() > 0 ? bb.getCapSize() : 4.0f;
+        if (graphic.getGeometry() instanceof CapLineString) {
+            float capLen = ((CapLineString) graphic.getGeometry()).getCapLen();
+            if (capLen > 0) {
+                capPix = capLen;
+            }
+        }
+        boolean horizontal = Math.abs(x1 - x0) >= Math.abs(y1 - y0);
+        float midX = (x0 + x1) * 0.5f;
+        float midY = (y0 + y1) * 0.5f;
+        gl.glBegin(GL2.GL_LINES);
+        if (horizontal) {
+            float halfY = this.screenLengthToData(midX, midY, 0.0f, 1.0f, capPix) * 0.5f;
+            gl.glVertex3f(x0, y0 - halfY, 0.0f);
+            gl.glVertex3f(x0, y0 + halfY, 0.0f);
+            gl.glVertex3f(x1, y1 - halfY, 0.0f);
+            gl.glVertex3f(x1, y1 + halfY, 0.0f);
+        } else {
+            float halfX = this.screenLengthToData(midX, midY, 1.0f, 0.0f, capPix) * 0.5f;
+            gl.glVertex3f(x0 - halfX, y0, 0.0f);
+            gl.glVertex3f(x0 + halfX, y0, 0.0f);
+            gl.glVertex3f(x1 - halfX, y1, 0.0f);
+            gl.glVertex3f(x1 + halfX, y1, 0.0f);
+        }
+        gl.glEnd();
+    }
+
     private void drawLineString(GL2 gl, Graphic graphic) {
+        
         boolean isDraw = true;
         if (this.clipPlane)
             isDraw = this.intersectsDrawExtent(graphic.getExtent());
@@ -4918,7 +5709,8 @@ public class Axes extends Plot {
                     gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
                     gl.glLineWidth(plb.getWidth() * this.dpiScale);
                     p = ps.get(i);
-                    gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                    float zz = Double.isNaN(p.z) ? (this.is2D() ? 0.0f : Float.NaN) : (float) this.transform.zRender(p.z);
+                gl.glVertex3f((float) this.transform.xRender(p.x), (float) this.transform.yRender(p.y), zz);
                 }
                 gl.glEnd();
             } else {
@@ -4926,14 +5718,17 @@ public class Axes extends Plot {
                 float[] rgba = pb.getColor().getRGBComponents(null);
                 gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
                 gl.glLineWidth(pb.getWidth() * this.dpiScale);
+                this.applyLegendLineStipple(gl, pb.getStyle());
                 for (LineString line : shape.getPolylines()) {
                     gl.glBegin(GL2.GL_LINE_STRIP);
                     java.util.List<Coordinate> ps = line.getCoordinates();
                     for (Coordinate p : ps) {
-                        gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                        float zz2 = Double.isNaN(p.z) ? (this.is2D() ? 0.0f : Float.NaN) : (float) this.transform.zRender(p.z);
+                        gl.glVertex3f((float) this.transform.xRender(p.x), (float) this.transform.yRender(p.y), zz2);
                     }
                     gl.glEnd();
                 }
+                gl.glDisable(GL2.GL_LINE_STIPPLE);
             }
         }
     }
@@ -5066,7 +5861,8 @@ public class Axes extends Plot {
                     newPList = (java.util.List<Coordinate>) tessPolygon.getHoleLines().get(h);
                     for (int j = 0; j < newPList.size(); j++) {
                         p = newPList.get(j);
-                        gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                        float zz2 = Double.isNaN(p.z) ? (this.is2D() ? 0.0f : Float.NaN) : (float) this.transform.zRender(p.z);
+                        gl.glVertex3f((float) this.transform.xRender(p.x), (float) this.transform.yRender(p.y), zz2);
                     }
                     gl.glEnd();
                 }
@@ -5905,7 +6701,7 @@ public class Axes extends Plot {
         if (font == null) {
             font = this.xAxis.getTickLabelFont();
         }
-        float lineHeight = 18.0f * dpi;
+        float lineHeight = 20.0f * dpi;
         float symWidth = 30.0f * dpi;
         float gap = 6.0f * dpi;
         this.updateTextRender(font);
@@ -6040,7 +6836,8 @@ public class Axes extends Plot {
                 PolygonBreak pb = (PolygonBreak) cb;
                 float[] rgba = pb.getColor().getRGBComponents(null);
                 gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
-                float half = 5.0f * dpi;
+                // Taller swatch so the legend block is easier to read
+                float half = Math.max(5.0f * dpi, lineHeight * 0.42f);
                 float[] c0 = this.toWorldPixel(sx0, cy - half);
                 float[] c1 = this.toWorldPixel(sx1, cy + half);
                 gl.glBegin(GL2.GL_QUADS);
@@ -6049,6 +6846,17 @@ public class Axes extends Plot {
                 gl.glVertex3f(c1[0], c1[1], 0);
                 gl.glVertex3f(c0[0], c1[1], 0);
                 gl.glEnd();
+                if (pb.isDrawOutline() && pb.getOutlineColor() != null) {
+                    float[] orgba = pb.getOutlineColor().getRGBComponents(null);
+                    gl.glColor4f(orgba[0], orgba[1], orgba[2], orgba[3]);
+                    gl.glLineWidth(Math.max(1.0f, pb.getOutlineSize()) * dpi);
+                    gl.glBegin(GL2.GL_LINE_LOOP);
+                    gl.glVertex3f(c0[0], c0[1], 0);
+                    gl.glVertex3f(c1[0], c0[1], 0);
+                    gl.glVertex3f(c1[0], c1[1], 0);
+                    gl.glVertex3f(c0[0], c1[1], 0);
+                    gl.glEnd();
+                }
             }
             String cap = cb.getCaption();
             if (cap == null) {
@@ -6276,20 +7084,38 @@ public class Axes extends Plot {
             labelY -= tickLen;
         }
         float labelShift = this.tickSpace * this.dpiScale;
+        // Draw tick marks in screen space so they are always visible
+        Vector2f barScrPt = this.toScreen(x, y, 0.0f);
+        float tickPx = 5.0f * this.dpiScale;
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        glu.gluOrtho2D(0, width, 0, height);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        rgba = legend.getTickColor().getRGBComponents(null);
+        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        gl.glLineWidth(Math.max(1.5f, legend.getTickWidth()) * this.dpiScale);
+        gl.glBegin(GL2.GL_LINES);
+        for (int i = 0; i < legend.getTickLocations().size(); i++) {
+            float tx2 = x + barLength * normalize.apply(
+                    legend.getTickLocations().get(i)).floatValue();
+            float sx2 = this.toScreen(tx2, y, 0.0f).x;
+            gl.glVertex3f(sx2, barScrPt.y, 0.0f);
+            gl.glVertex3f(sx2, barScrPt.y - tickPx, 0.0f);
+        }
+        gl.glEnd();
+        gl.glEnable(GL.GL_DEPTH_TEST);
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
         this.updateTextRender(legend.getTickLabelFont());
         for (int i = 0; i < legend.getTickLocations().size(); i++) {
             float tx = x + barLength * normalize.apply(legend.getTickLocations().get(i)).floatValue();
             String label = legend.getTickLabels().get(i).getText();
-            rgba = legend.getTickColor().getRGBComponents(null);
-            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
-            gl.glLineWidth(legend.getTickWidth() * this.dpiScale);
-            gl.glBegin(GL2.GL_LINES);
-            if (legend.isInsideTick())
-                gl.glVertex2f(tx, y + tickLen);
-            else
-                gl.glVertex2f(tx, y - tickLen);
-            gl.glVertex2f(tx, y);
-            gl.glEnd();
             this.drawString(gl, label, legend.getTickLabelFont(), legend.getTickLabelColor(),
                     tx, labelY, 0, XAlign.CENTER, YAlign.TOP, 0, 0, -labelShift);
         }
@@ -6310,9 +7136,19 @@ public class Axes extends Plot {
                 this.drawString(gl, label, x + barLength + labelShift, y + barThickness * 0.5f, 0.0f,
                         XAlign.LEFT, YAlign.CENTER, 0, 0, lshift2);
             } else {
-                this.drawString(gl, label, x + barLength * 0.5f, labelY, 0.0f,
-                        XAlign.CENTER, YAlign.TOP, 0, 0,
-                        -(2.0f * labelShift + tickTextHeight) + lshift2);
+                float tickPix2 = 0;
+                com.jogamp.opengl.util.awt.TextRenderer tr2 =
+                        new com.jogamp.opengl.util.awt.TextRenderer(
+                                getDpiFont(legend.getTickLabelFont()));
+                for (ChartText tl : legend.getTickLabels()) {
+                    tickPix2 = Math.max(tickPix2,
+                            (float) tr2.getBounds(tl.getText()).getHeight());
+                }
+                Vector2f bp2 = this.toScreen(x + barLength * 0.5f, labelY, 0.0f);
+                Vector2f lp2 = this.fromScreen(bp2.x, bp2.y - tickPix2
+                        - (18.0f + legend.getLabelShift()) * this.dpiScale);
+                this.drawString(gl, label, lp2.x, lp2.y, 0.0f,
+                        XAlign.CENTER, YAlign.TOP, 0, 0, 0);
             }
         }
         gl.glDepthFunc(GL2.GL_LEQUAL);
@@ -6395,6 +7231,39 @@ public class Axes extends Plot {
                 }
             }
         }
+        //Draw tick marks below the bar (screen space, always visible)
+        //The tick of a legend break marks its end value, i.e. the boundary at
+        //the right edge of its color block - the same convention as the
+        //vertical legend where the tick is drawn at the top edge of the block.
+        //Unique value legends label the block itself, so they use its center.
+        float tickBlockOffset = ls.getLegendType() == LegendType.UNIQUE_VALUE ? 0.5f : 1.0f;
+        Vector2f barScr = this.toScreen(x, y, 0.0f);
+        float tickPx = 5.0f * this.dpiScale;
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        glu.gluOrtho2D(0, width, 0, height);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        rgba = legend.getTickColor().getRGBComponents(null);
+        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        gl.glLineWidth(Math.max(1.5f, legend.getTickWidth()) * this.dpiScale);
+        gl.glBegin(GL2.GL_LINES);
+        for (int idx = 0; idx < labelIdxs.size(); idx++) {
+            int i2 = labelIdxs.get(idx);
+            float txc = x + blockWidth * (i2 + tickBlockOffset);
+            float sxc = this.toScreen(txc, y, 0.0f).x;
+            gl.glVertex3f(sxc, barScr.y, 0.0f);
+            gl.glVertex3f(sxc, barScr.y - tickPx, 0.0f);
+        }
+        gl.glEnd();
+        gl.glEnable(GL.GL_DEPTH_TEST);
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
         float labelShift = this.tickSpace * this.dpiScale;
         this.updateTextRender(legend.getTickLabelFont());
         for (int idx = 0; idx < labelIdxs.size(); idx++) {
@@ -6410,9 +7279,14 @@ public class Axes extends Plot {
             } else {
                 caption = tLabels.get(idx);
             }
-            float tx = x + blockWidth * (i + 0.5f);
+            float tx = x + blockWidth * (i + tickBlockOffset);
+            this.updateTextRender(legend.getTickLabelFont());
+            Rectangle2D cbBounds = this.textRenderer.getBounds(caption);
+            Vector2f capScr = this.toScreen(tx, y, 0.0f);
+            Vector2f capWorld = this.fromScreen(capScr.x, capScr.y - tickPx
+                    - labelShift - (float) cbBounds.getHeight() * 0.5f);
             this.drawString(gl, caption, legend.getTickLabelFont(), legend.getTickLabelColor(),
-                    tx, y, 0, XAlign.CENTER, YAlign.TOP, 0, 0, -labelShift * 2);
+                    capWorld.x, capWorld.y, 0, XAlign.CENTER, YAlign.CENTER, 0, 0, 0);
         }
 
         //Draw label
@@ -6439,9 +7313,19 @@ public class Axes extends Plot {
                 this.drawString(gl, label, wp.x, wp.y, 0.0f,
                         XAlign.LEFT, YAlign.CENTER, 0, 0, lshift);
             } else {
-                this.drawString(gl, label, x + barLength * 0.5f, y, 0.0f,
-                        XAlign.CENTER, YAlign.TOP, 0, 0,
-                        -(2.0f * labelShift + tickTextHeight + labelShift) + lshift);
+                float tickPix = 0;
+                com.jogamp.opengl.util.awt.TextRenderer tr =
+                        new com.jogamp.opengl.util.awt.TextRenderer(
+                                getDpiFont(legend.getTickLabelFont()));
+                for (ChartText tl : legend.getTickLabels()) {
+                    tickPix = Math.max(tickPix,
+                            (float) tr.getBounds(tl.getText()).getHeight());
+                }
+                Vector2f bp = this.toScreen(x + barLength * 0.5f, y, 0.0f);
+                Vector2f lp = this.fromScreen(bp.x, bp.y - tickPix
+                        - (18.0f + legend.getLabelShift()) * this.dpiScale);
+                this.drawString(gl, label, lp.x, lp.y + (float) (label.getYShift() * 0), 0.0f,
+                        XAlign.CENTER, YAlign.TOP, 0, 0, 0);
             }
         }
         gl.glDepthFunc(GL2.GL_LEQUAL);
@@ -6634,7 +7518,9 @@ public class Axes extends Plot {
             left += (int) Math.ceil(maxWidth) + 10 * dpi;
         }
         if (this.hasAxisLabel(this.yAxis)) {
-            left += (int) Math.ceil(this.yAxis.getLabel().getTrueDimension(g).width * dpi) + 5 * dpi;
+            left += (int) Math.ceil(this.yAxis.getLabel().getTrueDimension(g).width * dpi)
+                    + 5 * dpi
+                    + (int) Math.ceil(Math.max(0.0, -this.yAxis.getLabel().getXShift()));
         }
         if (this.xAxis.isDrawTickLabel()) {
             float maxHeight = 0;
@@ -6645,7 +7531,9 @@ public class Axes extends Plot {
             bottom += (int) Math.ceil(maxHeight) + 10 * dpi;
         }
         if (this.hasAxisLabel(this.xAxis)) {
-            bottom += (int) Math.ceil(this.xAxis.getLabel().getTrueDimension(g).height * dpi) + 5 * dpi;
+            bottom += (int) Math.ceil(this.xAxis.getLabel().getTrueDimension(g).height * dpi)
+                    + 5 * dpi
+                    + (int) Math.ceil(Math.max(0.0, -this.xAxis.getLabel().getYShift()));
         }
         // A little extra padding keeps the whole title/label glyphs inside the
         // outer rectangle.
@@ -6681,10 +7569,10 @@ public class Axes extends Plot {
         } else {
             float tickHeight = 0;
             for (ChartText label : this.xAxis.getTickLabels()) {
-                tickHeight = Math.max(tickHeight, label.getTrueDimension(g).height);
+                tickHeight = Math.max(tickHeight, label.getTrueDimension(g).height * dpi);
             }
             for (ChartText label : this.yAxis.getTickLabels()) {
-                tickHeight = Math.max(tickHeight, label.getTrueDimension(g).height);
+                tickHeight = Math.max(tickHeight, label.getTrueDimension(g).height * dpi);
             }
             float labelHeight = 0;
             if (this.hasAxisLabel(this.xAxis)) {
@@ -6729,8 +7617,22 @@ public class Axes extends Plot {
                 continue;
             }
             if (legend.getPlotOrientation() == PlotOrientation.HORIZONTAL) {
-                colorbarBottom += (int) Math.ceil(dim.height * dpi)
-                        + (int) Math.ceil(legend.getYShift() * dpi) + (int) Math.ceil(10 * dpi);
+                // Match the reserved room to the actual bar + tick labels +
+                // colorbar label so the bottom margin is not over-reserved
+                float barW = (float) positionArea.getWidth() * legend.getShrink();
+                float barH = barW / legend.getAspect();
+                float tickH = 0;
+                for (ChartText tl : ((ChartColorBar) legend).getTickLabels()) {
+                    tickH = Math.max(tickH, (float) Math.max(
+                            tl.getTrueDimension(g).width, tl.getTrueDimension(g).height));
+                }
+                float labelH = legend.getLabel() != null
+                        ? legend.getLabel().getTrueDimension(g).height : 0;
+                //barH is derived from the position area, which is already in
+                //device pixels - do not apply the DPI scale a second time.
+                colorbarBottom += (int) Math.ceil(barH) + (int) Math.ceil(tickH * dpi)
+                        + (int) Math.ceil(labelH * dpi) + (int) Math.ceil(legend.getYShift() * dpi)
+                        + (int) Math.ceil(8 * dpi);
                 if (legend.getLabel() != null) {
                     int labelWidth = (int) Math.ceil(
                             legend.getLabel().getTrueDimension(g).width * dpi)
@@ -6752,7 +7654,7 @@ public class Axes extends Plot {
                     tickFont = this.xAxis.getTickLabelFont();
                 }
                 int tickWidth = (int) Math.ceil(
-                        g.getFontMetrics(getDpiFont(tickFont)).stringWidth("000") * dpi);
+                        g.getFontMetrics(tickFont).stringWidth("000") * dpi);
                 for (ChartText tl : cbar.getTickLabels()) {
                     tickWidth = Math.max(tickWidth,
                             (int) Math.ceil(tl.getTrueDimension(g).width * dpi));
@@ -6833,19 +7735,41 @@ public class Axes extends Plot {
     @Override
     public Rectangle2D getPositionArea(Rectangle2D area) {
         Rectangle2D rect = super.getPositionArea(area);
-        if (this.isOuterPosActive() && this.isOuterPositionSet()) {
-            return rect;
+        if (!(this.isOuterPosActive() && this.isOuterPositionSet())) {
+            double left = this.legendInset.getLeft();
+            double right = this.legendInset.getRight();
+            double top = this.legendInset.getTop();
+            double bottom = this.legendInset.getBottom();
+            if (left + right + top + bottom > 0) {
+                double w = Math.max(1.0, rect.getWidth() - left - right);
+                double h = Math.max(1.0, rect.getHeight() - top - bottom);
+                rect = new Rectangle2D.Double(rect.getX() + left, rect.getY() + top, w, h);
+            }
         }
-        double left = this.legendInset.getLeft();
-        double right = this.legendInset.getRight();
-        double top = this.legendInset.getTop();
-        double bottom = this.legendInset.getBottom();
-        if (left + right + top + bottom <= 0) {
-            return rect;
+        //Equal data units: size the plot box to the data aspect ratio so one
+        //x unit and one y unit have the same physical length (MATLAB
+        //axis equal / xy_equal). The box is centered in the position area.
+        if (this.is2D() && (this.aspectType == AspectType.EQUAL
+                || this.aspectType == AspectType.XY_EQUAL)) {
+            double dw = this.drawExtent.getWidth();
+            double dh = this.drawExtent.getHeight();
+            if (dw > 0 && dh > 0 && rect.getWidth() > 0 && rect.getHeight() > 0) {
+                double target = dw / dh;
+                double ratio = rect.getWidth() / rect.getHeight();
+                if (target > ratio) {
+                    double h = rect.getWidth() / target;
+                    double delta = rect.getHeight() - h;
+                    rect = new Rectangle2D.Double(rect.getX(), rect.getY() + delta / 2,
+                            rect.getWidth(), h);
+                } else {
+                    double w = rect.getHeight() * target;
+                    double delta = rect.getWidth() - w;
+                    rect = new Rectangle2D.Double(rect.getX() + delta / 2, rect.getY(),
+                            w, rect.getHeight());
+                }
+            }
         }
-        double w = Math.max(1.0, rect.getWidth() - left - right);
-        double h = Math.max(1.0, rect.getHeight() - top - bottom);
-        return new Rectangle2D.Double(rect.getX() + left, rect.getY() + top, w, h);
+        return rect;
     }
 
     /**

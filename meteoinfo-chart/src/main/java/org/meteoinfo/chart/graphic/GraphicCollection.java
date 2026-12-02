@@ -40,6 +40,8 @@ public class GraphicCollection extends Graphic implements Iterator {
     // <editor-fold desc="Variables">
     protected List<? extends Graphic> graphics = new ArrayList<>();
     protected Extent extent = new Extent();
+    //Number of graphics that contribute to the auto extent (not ignored)
+    protected int extentGraphicNum = 0;
     protected boolean singleLegend = true;
     protected int index;
     protected LabelSet labelSet;
@@ -463,17 +465,52 @@ public class GraphicCollection extends Graphic implements Iterator {
      * Update extent
      */
     public void updateExtent() {
-        int i = 0;
-        Extent extent;
+        Extent extent = null;
+        int n = 0;
         for (Graphic g : this.graphics) {
-            extent = g.getExtent();
-            if (i == 0) {
-                this.extent = extent;
-            } else {
-                this.extent = GeometryUtil.getLagerExtent(this.extent, extent);
+            if (g.isIgnoreExtent()) {
+                continue;
             }
+            extent = extent == null ? g.getExtent()
+                    : GeometryUtil.getLagerExtent(extent, g.getExtent());
+            n += 1;
+        }
+        if (n == 0) {
+            //No range-contributing graphic: use all of them, so an axes that
+            //only contains ignored graphics (e.g. a map layer) still fits.
+            for (Graphic g : this.graphics) {
+                extent = extent == null ? g.getExtent()
+                        : GeometryUtil.getLagerExtent(extent, g.getExtent());
+            }
+        }
+        if (extent != null) {
+            this.extent = extent;
+        }
+        this.extentGraphicNum = n;
+    }
 
-            i += 1;
+    /**
+     * Combine a graphic extent with the collection extent, honouring
+     * {@link Graphic#isIgnoreExtent()}. Ignored graphics only define the
+     * extent while no range-contributing graphic exists.
+     *
+     * @param graphic Graphic
+     * @param first Whether the graphic is the first one of the collection
+     */
+    private void extendExtent(Graphic graphic, boolean first) {
+        if (graphic.isIgnoreExtent()) {
+            if (this.extentGraphicNum == 0) {
+                this.extent = first ? graphic.getExtent()
+                        : GeometryUtil.getLagerExtent(this.extent, graphic.getExtent());
+            }
+        } else {
+            if (this.extentGraphicNum == 0) {
+                //First range-contributing graphic replaces a map-only extent
+                this.extent = graphic.getExtent();
+            } else {
+                this.extent = GeometryUtil.getLagerExtent(this.extent, graphic.getExtent());
+            }
+            this.extentGraphicNum += 1;
         }
     }
 
@@ -497,11 +534,7 @@ public class GraphicCollection extends Graphic implements Iterator {
         boolean istrue = ((List<Graphic>) this.graphics).add(graphic);
 
         //Update extent
-        if (this.graphics.size() == 1) {
-            extent = graphic.getExtent();
-        } else {
-            extent = GeometryUtil.getLagerExtent(extent, graphic.getExtent());
-        }
+        this.extendExtent(graphic, this.graphics.size() == 1);
 
         return istrue;
     }
@@ -517,11 +550,7 @@ public class GraphicCollection extends Graphic implements Iterator {
         ((List<Graphic>) this.graphics).add(index, graphic);
 
         //Update extent
-        if (this.graphics.size() == 1) {
-            extent = graphic.getExtent();
-        } else {
-            extent = GeometryUtil.getLagerExtent(extent, graphic.getExtent());
-        }
+        this.extendExtent(graphic, this.graphics.size() == 1);
     }
 
     /**
@@ -642,6 +671,7 @@ public class GraphicCollection extends Graphic implements Iterator {
      */
     public void clear() {
         this.graphics.clear();
+        this.extentGraphicNum = 0;
     }
 
     /**
@@ -650,19 +680,13 @@ public class GraphicCollection extends Graphic implements Iterator {
      * @param gs Graphic list
      */
     public void addAll(List<Graphic> gs) {
+        boolean empty = this.graphics.isEmpty();
         ((List<Graphic>) this.graphics).addAll(gs);
 
         // Update extent
         int i = 0;
-        Extent extent;
         for (Graphic g : gs) {
-            extent = g.getExtent();
-            if (i == 0) {
-                this.extent = extent;
-            } else {
-                this.extent = GeometryUtil.getLagerExtent(this.extent, extent);
-            }
-
+            this.extendExtent(g, empty && i == 0);
             i += 1;
         }
     }
@@ -675,11 +699,7 @@ public class GraphicCollection extends Graphic implements Iterator {
     public void join(Graphic graphic) {
         if (graphic.isCollection()) {
             //Update extent
-            if (this.isEmpty()) {
-                extent = graphic.getExtent();
-            } else {
-                extent = GeometryUtil.getLagerExtent(extent, graphic.getExtent());
-            }
+            this.extendExtent(graphic, this.isEmpty());
             for (int i = 0; i < graphic.getNumGraphics(); i++) {
                 ((List<Graphic>) this.graphics).add(graphic.getGraphicN(i));
             }

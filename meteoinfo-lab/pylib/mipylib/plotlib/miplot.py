@@ -912,8 +912,9 @@ def axesm(*args, **kwargs):
     
     :returns: The map axes.
     """
-    kwargs['axestype'] = 'map'
-    return axes2d(*args, **kwargs)
+    #kwargs['axestype'] = 'map'
+    #return axes2d(*args, **kwargs)
+    return axes3d_map(*args, **kwargs)
 
 
 def axes3d(*args, **kwargs):
@@ -2044,12 +2045,12 @@ def geoshow(*args, **kwargs):
         figure()
 
     if g_axes is None:
-        #g_axes = axesm()
-        g_axes = axes()
+        g_axes = axesm()
+        #g_axes = axes()
     else:
         if not isinstance(g_axes, (MapAxes, Axes)):
-            #g_axes = axesm()
-            g_axes = axes()
+            g_axes = axesm()
+            #g_axes = axes()
 
     r = g_axes.geoshow(*args, **kwargs)
     if r is not None:

@@ -328,18 +328,25 @@ class Axes(object):
 
     @property
     def aspect(self):
-        """Get or set aspect ['auto' | 'equal']"""
-        return 'equal' if self._axes.getAspectType() == AspectType.EQUAL else 'auto'
+        """Get or set aspect ['auto' | 'equal' | 'xy_equal']"""
+        atype = self._axes.getAspectType()
+        if atype == AspectType.XY_EQUAL:
+            return 'xy_equal'
+        return 'equal' if atype == AspectType.EQUAL else 'auto'
 
     @aspect.setter
     def aspect(self, aspect):
         """
         Set axes aspect
 
-        :param aspect: (*string or number*) Axes aspect ['equal' | 'auto'].
+        :param aspect: (*string or number*) Axes aspect ['equal' | 'xy_equal' | 'auto'].
+            'equal' equates the x, y (and z) data units, 'xy_equal' only the x
+            and y data units (used by map axes).
         """
         if aspect == 'equal':
             self._axes.setAspectType(AspectType.EQUAL)
+        elif aspect == 'xy_equal':
+            self._axes.setAspectType(AspectType.XY_EQUAL)
         else:
             if isinstance(aspect, (int, float)):
                 self._axes.setAspect(aspect)
@@ -704,6 +711,8 @@ class Axes(object):
     def set_aspect(self, aspect):
         if aspect == 'equal':
             self._axes.setAspectType(AspectType.EQUAL)
+        elif aspect == 'xy_equal':
+            self._axes.setAspectType(AspectType.XY_EQUAL)
         else:
             if isinstance(aspect, (int, float)):
                 self._axes.setAspect(aspect)
@@ -1012,7 +1021,10 @@ class Axes(object):
 
         for axis in axislist:
             if not visible is None:
-                axis.setVisible(visible)
+                # A single jogl axis serves both sides, so hiding the top/right
+                # side must not hide the bottom/left one.
+                if visible or location not in ('top', 'right'):
+                    axis.setVisible(visible)
             if not position is None:
                 axis.setPositionType(position[0])
                 axis.setPosition(position[1])
@@ -1133,7 +1145,10 @@ class Axes(object):
 
         for axis in axislist:
             if not visible is None:
-                axis.setVisible(visible)
+                # A single jogl axis serves both sides, so hiding the top/right
+                # side must not hide the bottom/left one.
+                if visible or location not in ('top', 'right'):
+                    axis.setVisible(visible)
             if not position is None:
                 axis.setPositionType(position[0])
                 axis.setPosition(position[1])
@@ -1689,7 +1704,7 @@ class Axes(object):
         :param label: (*string*) Step line label.
         :param where: (*string*) ['pre' | 'post' | 'mid']. If 'pre' (the default), the interval 
             from x[i] to x[i+1] has level y[i+1]. If 'post', that interval has level y[i].
-            If ‘mid’, the jumps in y occur half-way between the x-values.
+            If 闁炽儲螖id闁? the jumps in y occur half-way between the x-values.
         
         :returns: Step lines
         """
@@ -2572,7 +2587,7 @@ class Axes(object):
             to draw, in increasing order.
         :param cmap: (*string*) Color map string.
         :param colors: (*list*) If None (default), the colormap specified by cmap will be used. If a 
-            string, like ‘r’ or ‘red’, all levels will be plotted in this color. If a tuple of matplotlib 
+            string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
             color args (string, float, rgb, etc), different levels will be plotted in different colors in 
             the order specified.
         :param smooth: (*boolean*) Smooth contour lines or not.
@@ -2709,7 +2724,7 @@ class Axes(object):
             to draw, in increasing order.
         :param cmap: (*string*) Color map string.
         :param colors: (*list*) If None (default), the colormap specified by cmap will be used. If a 
-            string, like ‘r’ or ‘red’, all levels will be plotted in this color. If a tuple of matplotlib 
+            string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
             color args (string, float, rgb, etc), different levels will be plotted in different colors in 
             the order specified.
         :param smooth: (*boolean*) Smooth contour lines or not.
@@ -2781,7 +2796,7 @@ class Axes(object):
             to draw, in increasing order.
         :param cmap: (*string*) Color map string.
         :param colors: (*list*) If None (default), the colormap specified by cmap will be used. If a 
-            string, like ‘r’ or ‘red’, all levels will be plotted in this color. If a tuple of matplotlib 
+            string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
             color args (string, float, rgb, etc.), different levels will be plotted in different colors in
             the order specified.
         
@@ -2885,7 +2900,7 @@ class Axes(object):
             to draw, in increasing order.
         :param cmap: (*string*) Color map string.
         :param colors: (*list*) If None (default), the colormap specified by cmap will be used. If a 
-            string, like ‘r’ or ‘red’, all levels will be plotted in this color. If a tuple of matplotlib 
+            string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
             color args (string, float, rgb, etc), different levels will be plotted in different colors in 
             the order specified.
         
@@ -2939,7 +2954,7 @@ class Axes(object):
             to draw, in increasing order.
         :param cmap: (*string*) Color map string.
         :param colors: (*list*) If None (default), the colormap specified by cmap will be used. If a 
-            string, like ‘r’ or ‘red’, all levels will be plotted in this color. If a tuple of matplotlib 
+            string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
             color args (string, float, rgb, etc), different levels will be plotted in different colors in 
             the order specified.
         :param fill_value: (*float*) Fill_value. Default is ``-9999.0``.
@@ -3489,8 +3504,8 @@ class Axes(object):
         the range of the data. Flier points are those past the end of the whiskers.
         
         :param x: (*Array or a sequence of vectors*) The input data.
-        :param sym: (*string*) The default symbol for flier points. Enter an empty string ('') if you don’t 
-            want to show fliers. If None, then the fliers default to ‘b+’ If you want more control use the 
+        :param sym: (*string*) The default symbol for flier points. Enter an empty string ('') if you don闁炽儲鐛?
+            want to show fliers. If None, then the fliers default to 闁炽儲顩?闁?If you want more control use the 
             flierprops kwarg.
         :param vert: (*boolean*) If True, draws vertical boxes (default). If False, draw horizontal boxes.
         :param positions: (*array_like*) Sets the positions of the boxes. The ticks and limits are automatically 
@@ -4240,7 +4255,7 @@ class Axes(object):
         :param y: (*float*) Location y in normalized (0, 1) units when ``loc=custom`` .
         :param frameon: (*boolean*) Control whether a frame should be drawn around the legend. Default
             is True.
-        :param facecolor: (*None or color*) Control the legend’s background color. Default is None which 
+        :param facecolor: (*None or color*) Control the legend闁炽儲鐛?background color. Default is None which 
             set not draw background.
         :param fontname: (*string*) Label font name. Default is ``Arial`` .
         :param fontsize: (*int*) Label font size. Default is ``14`` .
@@ -5582,7 +5597,7 @@ class Axes(object):
             to draw, in increasing order.
         :param cmap: (*string*) Color map string.
         :param colors: (*list*) If None (default), the colormap specified by cmap will be used. If a
-            string, like ‘r’ or ‘red’, all levels will be plotted in this color. If a tuple of matplotlib
+            string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib
             color args (string, float, rgb, etc), different levels will be plotted in different colors in
             the order specified.
         :param smooth: (*boolean*) Smooth contour lines or not.
@@ -5738,6 +5753,10 @@ class Axes(object):
         Plot a layer in 3D axes.
 
         :param layer: (*MILayer*) The layer to be plotted.
+        :param ignore_extent: (*bool*) Whether the layer is ignored when the
+            automatic axes display range (xlim/ylim) is computed. Default is
+            ``True``: the map layer does not expand the range of a data plot.
+            It still defines the range when it is the only graphic of the axes.
 
         :returns: Graphics.
         """
@@ -5788,6 +5807,10 @@ class Axes(object):
         lighting = kwargs.pop('lighting', None)
         if not lighting is None:
             graphics.setUsingLight(lighting)
+
+        #Map layers do not expand the automatic axes range (xlim/ylim) unless
+        #they are the only graphic of the axes.
+        graphics.setIgnoreExtent(kwargs.pop('ignore_extent', True))
 
         visible = kwargs.pop('visible', True)
         if visible:
@@ -7114,6 +7137,9 @@ class MapAxes(Axes):
     """
 
     def __init__(self, *args, **kwargs):
+        if not kwargs.has_key('aspect'):
+            kwargs['aspect'] = 'xy_equal'
+
         super(MapAxes, self).__init__(*args, **kwargs)
 
         projection = kwargs.pop('projection', None)

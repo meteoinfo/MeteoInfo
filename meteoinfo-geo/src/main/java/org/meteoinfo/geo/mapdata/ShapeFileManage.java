@@ -15,6 +15,8 @@ package org.meteoinfo.geo.mapdata;
 
  import org.meteoinfo.chart.graphic.GeoGraphicCollection;
  import org.meteoinfo.geometry.*;
+ import org.meteoinfo.geometry.Polygon;
+ import org.meteoinfo.geometry.geoprocess.GeoComputation;
  import org.meteoinfo.common.io.EndianDataOutputStream;
  import org.meteoinfo.geo.layer.LayerDrawType;
  import org.meteoinfo.geo.layer.VectorLayer;
@@ -31,6 +33,7 @@ package org.meteoinfo.geo.mapdata;
  import java.nio.ByteOrder;
  import java.nio.file.Files;
  import java.util.ArrayList;
+ import java.util.Collections;
  import java.util.List;
  import java.util.logging.Level;
  import java.util.logging.Logger;
@@ -867,6 +870,80 @@ public class ShapeFileManage {
          return fileLength;
      }
 
+    /**
+     * Get a multi line string geometry from a line geometry. Both
+     * LineString and MultiLineString geometries are supported, so a single
+     * LineString can be saved as a shape file record too.
+     *
+     * @param geometry The geometry
+     * @return Multi line string geometry, or null if the geometry is not a line geometry
+     */
+    private static MultiLineString toMultiLineString(Geometry geometry) {
+        if (geometry instanceof MultiLineString) {
+            return (MultiLineString) geometry;
+        } else if (geometry instanceof LineString) {
+            return new MultiLineString(new LineString[]{(LineString) geometry});
+        } else {
+            return null;
+        }
+    }
+
+    /**
+     * Get a multi polygon geometry from a polygon geometry. Both Polygon and
+     * MultiPolygon geometries are supported, so a single Polygon can be saved
+     * as a shape file record too. For a Polygon the rings are oriented as the
+     * shape file specification requires - the exterior ring clockwise and the
+     * interior rings (holes) counterclockwise.
+     *
+     * @param geometry The geometry
+     * @return Multi polygon geometry, or null if the geometry is not a polygon geometry
+     */
+    private static MultiPolygon toMultiPolygon(Geometry geometry) {
+        if (geometry instanceof MultiPolygon) {
+            return (MultiPolygon) geometry;
+        } else if (geometry instanceof Polygon) {
+            Polygon polygon = (Polygon) geometry;
+            if (polygon.isEmpty()) {
+                MultiPolygon empty = new MultiPolygon();
+                empty.setPartNum(0);
+                empty.parts = new int[0];
+                return empty;
+            }
+            List<Coordinate> outline = new ArrayList<>(polygon.getOutLine());
+            if (outline.size() > 2 && !GeoComputation.isClockwise(outline)) {
+                Collections.reverse(outline);
+            }
+            List<LinearRing> holes = new ArrayList<>();
+            for (int i = 0; i < polygon.getNumInteriorRing(); i++) {
+                List<Coordinate> hole = new ArrayList<>(polygon.getHoleLine(i));
+                if (hole.size() > 2 && GeoComputation.isClockwise(hole)) {
+                    Collections.reverse(hole);
+                }
+                holes.add(new LinearRing(hole));
+            }
+            return new MultiPolygon(new Polygon[]{new Polygon(new LinearRing(outline), holes)});
+        } else {
+            return null;
+        }
+    }
+
+    /**
+     * Get content length of a polyline or polygon record
+     *
+     * @param numParts Part number
+     * @param numPoints Point number
+     * @param hasZM If the record has Z and M values
+     * @return Content length in words
+     */
+    private static int getContentLength(int numParts, int numPoints, boolean hasZM) {
+        int contentLength = 2 + 4 * 4 + 2 + 2 + 2 * numParts + 4 * 2 * numPoints;
+        if (hasZM) {
+            contentLength += 4 + 4 + 4 * numPoints + 4 + 4 + 4 * numPoints;
+        }
+
+        return contentLength;
+    }
+
     private static int getContentLength(Geometry aShape, ShapeFileType aST) {
         int contentLength = 0;
         switch (aST) {
@@ -877,30 +954,36 @@ public class ShapeFileManage {
                 contentLength = 2 + 4 * 4;
                 break;
             case POLYLINE:
-                MultiLineString aPLS = (MultiLineString) aShape;
-                contentLength = 2 + 4 * 4 + 2 + 2 + 2 * aPLS.getNumParts() + 4 * 2 * aPLS.getNumPoints();
+            case POLYLINE_Z: {
+                MultiLineString aPLS = toMultiLineString(aShape);
+                if (aPLS == null) {
+                    throw new IllegalArgumentException(String.format(
+                            "Geometry type %s can not be saved as shape file type %s",
+                            aShape.getGeometryType(), aST));
+                }
+                contentLength = getContentLength(aPLS.getNumParts(), aPLS.getNumPoints(),
+                        aST == ShapeFileType.POLYLINE_Z);
                 break;
-            case POLYLINE_Z:
-                MultiLineString aPLZS = (MultiLineString) aShape;
-                contentLength = 2 + 4 * 4 + 2 + 2 + 2 * aPLZS.getNumParts() + 4 * 2 * aPLZS.getNumPoints()
-                        + 4 + 4 + 4 * aPLZS.getNumPoints() + 4 + 4 + 4 * aPLZS.getNumPoints();
-                break;
+            }
             case POLYGON:
-                MultiPolygon aPGS = (MultiPolygon) aShape;
-                contentLength = 2 + 4 * 4 + 2 + 2 + 2 * aPGS.getNumParts() + 4 * 2 * aPGS.getNumPoints();
+            case POLYGON_Z: {
+                MultiPolygon aPGS = toMultiPolygon(aShape);
+                if (aPGS == null) {
+                    throw new IllegalArgumentException(String.format(
+                            "Geometry type %s can not be saved as shape file type %s",
+                            aShape.getGeometryType(), aST));
+                }
+                contentLength = getContentLength(aPGS.getNumParts(), aPGS.getNumPoints(),
+                        aST == ShapeFileType.POLYGON_Z);
                 break;
-            case POLYGON_Z:
-                MultiPolygon aPGZS = (MultiPolygon) aShape;
-                contentLength = 2 + 4 * 4 + 2 + 2 + 2 * aPGZS.getNumParts() + 4 * 2 * aPGZS.getNumPoints()
-                        + 4 + 4 + 4 * aPGZS.getNumPoints() + 4 + 4 + 4 * aPGZS.getNumPoints();
-                break;
+            }
         }
 
         return contentLength;
     }
 
     private static void writeRecord(EndianDataOutputStream bw, int RecordNumber, Geometry aShape, ShapeFileType aST) throws IOException {
-        int ContentLength, i;
+        int ContentLength;
 
         ContentLength = getContentLength(aShape, aST);
         bw.writeIntBE(RecordNumber);
@@ -913,89 +996,111 @@ public class ShapeFileManage {
                 bw.writeDoubleLE(aPS.getCoordinate().y);
                 break;
             case POLYLINE:
-                MultiLineString aPLS = (MultiLineString) aShape;
-                bw.writeDoubleLE(aPLS.getExtent().minX);
-                bw.writeDoubleLE(aPLS.getExtent().minY);
-                bw.writeDoubleLE(aPLS.getExtent().maxX);
-                bw.writeDoubleLE(aPLS.getExtent().maxY);
-                bw.writeIntLE(aPLS.getNumParts());
-                bw.writeIntLE(aPLS.getNumPoints());
-                for (i = 0; i < aPLS.getNumParts(); i++) {
-                    bw.writeIntLE(aPLS.parts[i]);
-                }
-                for (i = 0; i < aPLS.getNumPoints(); i++) {
-                    bw.writeDoubleLE((aPLS.getCoordinates().get(i)).x);
-                    bw.writeDoubleLE((aPLS.getCoordinates().get(i)).y);
-                }
+                writePolylineRecord(bw, toMultiLineString(aShape), false);
                 break;
             case POLYLINE_Z:
-                MultiLineString aPLZS = (MultiLineString) aShape;
-                bw.writeDoubleLE(aPLZS.getExtent().minX);
-                bw.writeDoubleLE(aPLZS.getExtent().minY);
-                bw.writeDoubleLE(aPLZS.getExtent().maxX);
-                bw.writeDoubleLE(aPLZS.getExtent().maxY);
-                bw.writeIntLE(aPLZS.getNumParts());
-                bw.writeIntLE(aPLZS.getNumPoints());
-                for (i = 0; i < aPLZS.getNumParts(); i++) {
-                    bw.writeIntLE(aPLZS.parts[i]);
-                }
-                for (i = 0; i < aPLZS.getNumPoints(); i++) {
-                    bw.writeDoubleLE((aPLZS.getCoordinates().get(i)).x);
-                    bw.writeDoubleLE((aPLZS.getCoordinates().get(i)).y);
-                }
-                bw.writeDoubleLE(aPLZS.getZRange()[0]);
-                bw.writeDoubleLE(aPLZS.getZRange()[1]);
-                for (i = 0; i < aPLZS.getNumPoints(); i++) {
-                    bw.writeDoubleLE(aPLZS.getZArray()[i]);
-                }
-                bw.writeDoubleLE(aPLZS.getMRange()[0]);
-                bw.writeDoubleLE(aPLZS.getMRange()[1]);
-                for (i = 0; i < aPLZS.getNumPoints(); i++) {
-                    bw.writeDoubleLE(aPLZS.getMArray()[i]);
-                }
+                writePolylineRecord(bw, toMultiLineString(aShape), true);
                 break;
             case POLYGON:
-                MultiPolygon aPGS = (MultiPolygon) aShape;
-                bw.writeDoubleLE(aPGS.getExtent().minX);
-                bw.writeDoubleLE(aPGS.getExtent().minY);
-                bw.writeDoubleLE(aPGS.getExtent().maxX);
-                bw.writeDoubleLE(aPGS.getExtent().maxY);
-                bw.writeIntLE(aPGS.getNumParts());
-                bw.writeIntLE(aPGS.getNumPoints());
-                for (i = 0; i < aPGS.getNumParts(); i++) {
-                    bw.writeIntLE(aPGS.parts[i]);
-                }
-                for (i = 0; i < aPGS.getNumPoints(); i++) {
-                    bw.writeDoubleLE((aPGS.getCoordinates().get(i)).x);
-                    bw.writeDoubleLE((aPGS.getCoordinates().get(i)).y);
-                }
+                writePolygonRecord(bw, toMultiPolygon(aShape), false);
                 break;
             case POLYGON_Z:
-                MultiPolygon aPGZS = (MultiPolygon) aShape;
-                bw.writeDoubleLE(aPGZS.getExtent().minX);
-                bw.writeDoubleLE(aPGZS.getExtent().minY);
-                bw.writeDoubleLE(aPGZS.getExtent().maxX);
-                bw.writeDoubleLE(aPGZS.getExtent().maxY);
-                bw.writeIntLE(aPGZS.getNumParts());
-                bw.writeIntLE(aPGZS.getNumPoints());
-                for (i = 0; i < aPGZS.getNumParts(); i++) {
-                    bw.writeIntLE(aPGZS.parts[i]);
-                }
-                for (i = 0; i < aPGZS.getNumPoints(); i++) {
-                    bw.writeDoubleLE((aPGZS.getCoordinates().get(i)).x);
-                    bw.writeDoubleLE((aPGZS.getCoordinates().get(i)).y);
-                }
-                bw.writeDoubleLE(aPGZS.getZRange()[0]);
-                bw.writeDoubleLE(aPGZS.getZRange()[1]);
-                for (i = 0; i < aPGZS.getNumPoints(); i++) {
-                    bw.writeDoubleLE(aPGZS.getZArray()[i]);
-                }
-                bw.writeDoubleLE(aPGZS.getMRange()[0]);
-                bw.writeDoubleLE(aPGZS.getMRange()[1]);
-                for (i = 0; i < aPGZS.getNumPoints(); i++) {
-                    bw.writeDoubleLE(aPGZS.getMArray()[i]);
-                }
+                writePolygonRecord(bw, toMultiPolygon(aShape), true);
                 break;
+        }
+    }
+
+    /**
+     * Write bounding box, parts and points of a polyline record
+     *
+     * @param bw Data output stream
+     * @param aPLS Multi line string geometry
+     * @param hasZM If the record has Z and M values
+     * @throws IOException
+     */
+    private static void writePolylineRecord(EndianDataOutputStream bw, MultiLineString aPLS, boolean hasZM) throws IOException {
+        int i;
+        Extent extent = aPLS.getExtent();
+        if (extent == null) {
+            extent = new Extent(0, 0, 0, 0);
+        }
+        bw.writeDoubleLE(extent.minX);
+        bw.writeDoubleLE(extent.minY);
+        bw.writeDoubleLE(extent.maxX);
+        bw.writeDoubleLE(extent.maxY);
+        bw.writeIntLE(aPLS.getNumParts());
+        int numPoints = aPLS.getNumPoints();
+        bw.writeIntLE(numPoints);
+        for (i = 0; i < aPLS.getNumParts(); i++) {
+            bw.writeIntLE(aPLS.parts[i]);
+        }
+        List<Coordinate> coordinates = aPLS.getCoordinates();
+        for (i = 0; i < numPoints; i++) {
+            bw.writeDoubleLE(coordinates.get(i).x);
+            bw.writeDoubleLE(coordinates.get(i).y);
+        }
+        if (hasZM) {
+            double[] zArray = aPLS.getZArray();
+            double[] zRange = aPLS.getZRange();
+            bw.writeDoubleLE(zRange[0]);
+            bw.writeDoubleLE(zRange[1]);
+            for (i = 0; i < numPoints; i++) {
+                bw.writeDoubleLE(zArray[i]);
+            }
+            double[] mArray = aPLS.getMArray();
+            double[] mRange = aPLS.getMRange();
+            bw.writeDoubleLE(mRange[0]);
+            bw.writeDoubleLE(mRange[1]);
+            for (i = 0; i < numPoints; i++) {
+                bw.writeDoubleLE(mArray[i]);
+            }
+        }
+    }
+
+    /**
+     * Write bounding box, parts and points of a polygon record
+     *
+     * @param bw Data output stream
+     * @param aPGS Multi polygon geometry
+     * @param hasZM If the record has Z and M values
+     * @throws IOException
+     */
+    private static void writePolygonRecord(EndianDataOutputStream bw, MultiPolygon aPGS, boolean hasZM) throws IOException {
+        int i;
+        Extent extent = aPGS.getExtent();
+        if (extent == null) {
+            extent = new Extent(0, 0, 0, 0);
+        }
+        bw.writeDoubleLE(extent.minX);
+        bw.writeDoubleLE(extent.minY);
+        bw.writeDoubleLE(extent.maxX);
+        bw.writeDoubleLE(extent.maxY);
+        bw.writeIntLE(aPGS.getNumParts());
+        int numPoints = aPGS.getNumPoints();
+        bw.writeIntLE(numPoints);
+        for (i = 0; i < aPGS.getNumParts(); i++) {
+            bw.writeIntLE(aPGS.parts[i]);
+        }
+        List<Coordinate> coordinates = aPGS.getCoordinates();
+        for (i = 0; i < numPoints; i++) {
+            bw.writeDoubleLE(coordinates.get(i).x);
+            bw.writeDoubleLE(coordinates.get(i).y);
+        }
+        if (hasZM) {
+            double[] zArray = aPGS.getZArray();
+            double[] zRange = aPGS.getZRange();
+            bw.writeDoubleLE(zRange[0]);
+            bw.writeDoubleLE(zRange[1]);
+            for (i = 0; i < numPoints; i++) {
+                bw.writeDoubleLE(zArray[i]);
+            }
+            double[] mArray = aPGS.getMArray();
+            double[] mRange = aPGS.getMRange();
+            bw.writeDoubleLE(mRange[0]);
+            bw.writeDoubleLE(mRange[1]);
+            for (i = 0; i < numPoints; i++) {
+                bw.writeDoubleLE(mArray[i]);
+            }
         }
     }
 

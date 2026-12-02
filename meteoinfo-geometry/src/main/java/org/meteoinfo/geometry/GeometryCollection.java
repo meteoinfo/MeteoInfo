@@ -56,6 +56,23 @@ public class GeometryCollection extends Geometry {
         return coordinates;
     }
 
+    /**
+     * Get n-th coordinate
+     * @param n N-th
+     * @return Coordinate
+     */
+    public Coordinate getCoordinateN(int n) {
+        int tn = 0;
+        for (Geometry geometry : geometries) {
+            if (n < tn + geometry.getNumPoints()) {
+                return geometry.getCoordinates().get(n - tn);
+            }
+            tn += geometry.getNumPoints();
+        }
+
+        return null;
+    }
+
     @Override
     public org.locationtech.jts.geom.Geometry toJTSGeometry(GeometryFactory factory) {
         return null;

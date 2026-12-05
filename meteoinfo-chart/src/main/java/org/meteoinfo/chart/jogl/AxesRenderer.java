@@ -218,7 +218,13 @@ public class AxesRenderer implements GLEventListener {
             if (legend instanceof ChartColorBar) {
                 ChartColorBar bar = (ChartColorBar) legend;
                 this.plot.updateTextRender(bar.getTickLabelFont());
-                if (bar.getLegendScheme().getColorMap() == null) {
+                //Use the legend breaks (colors and hatch styles) whenever the
+                //scheme has them; only image style schemes fall back to the
+                //color map based colorbar
+                boolean imageScheme = bar.getLegendScheme().getShapeType()
+                        == org.meteoinfo.geometry.GeometryType.IMAGE;
+                if (bar.getLegendScheme().getColorMap() == null
+                        || (bar.getLegendScheme().getBreakNum() > 0 && !imageScheme)) {
                     this.plot.drawLegend(gl, bar);
                 } else {
                     this.plot.drawColorbar(gl, bar);
@@ -283,8 +289,20 @@ public class AxesRenderer implements GLEventListener {
             // The tight inset already reserves the colorbar room, so the
             // viewport must include it as well - otherwise the colorbar is
             // clipped at the render area edge.
-            right = Math.min(Math.max(right, Math.max(90.0 * this.plot.dpiScale,
-                    tight.getRight())), width - dataArea.getX() - dataArea.getWidth());
+            Rectangle2D outer = this.plot.getOuterPositionArea(
+                    new Rectangle2D.Double(0, 0, width, height));
+            boolean fullCanvas = outer.getX() <= 1.0 && outer.getY() <= 1.0
+                    && outer.getX() + outer.getWidth() >= width - 1.0
+                    && outer.getY() + outer.getHeight() >= height - 1.0;
+            if (fullCanvas) {
+                // Single axes filling the canvas: draw the colorbar from the
+                // canvas edge so its labels are not clipped and no extra gap
+                // is left on the right of the bar.
+                right = width - dataArea.getX() - dataArea.getWidth();
+            } else {
+                right = Math.min(Math.max(right, Math.max(90.0 * this.plot.dpiScale,
+                        tight.getRight())), width - dataArea.getX() - dataArea.getWidth());
+            }
             bottom = Math.min(Math.max(bottom, tight.getBottom()),
                     height - dataArea.getY() - dataArea.getHeight());
         }

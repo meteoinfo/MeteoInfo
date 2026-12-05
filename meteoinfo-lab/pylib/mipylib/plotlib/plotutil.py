@@ -427,6 +427,14 @@ def getplotstyle(style, caption, **kwargs):
         c = getcolor(c, alpha)
     lineStyle, style = getlinestyle_1(style)
     pointStyle = getpointstyle(style)
+    # marker keyword overrides the marker of the format string
+    marker = kwargs.pop('marker', None)
+    if marker is not None:
+        markerStyle = getpointstyle(marker)
+        if markerStyle is not None:
+            pointStyle = markerStyle
+            if lineStyle is not None:
+                style = marker
     if not pointStyle is None:
         fill = kwargs.pop('fill', True)
         if lineStyle is None:

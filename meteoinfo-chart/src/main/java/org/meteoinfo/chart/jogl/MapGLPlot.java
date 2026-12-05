@@ -13,6 +13,8 @@ import org.meteoinfo.common.*;
 import org.meteoinfo.chart.graphic.Graphic;
 import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.Coordinate;
+import org.meteoinfo.geometry.Point;
+import org.meteoinfo.projection.ProjectionUtil;
 import org.meteoinfo.projection.ProjectionInfo;
 
 import java.awt.geom.Rectangle2D;
@@ -115,6 +117,25 @@ public class MapGLPlot extends Axes {
         if (!this.projInfo.isLonLat()) {
             ((MapGridLine3D) this.gridLine).setExtent(this.drawExtent);
         }
+    }
+
+    /**
+     * Add a chart text. For a projected map the text position is given in
+     * longitude/latitude and is projected to the map coordinates.
+     *
+     * @param text Chart text
+     * @param isLonLat Whether the text position is longitude/latitude
+     */
+    public void addText(ChartText text, boolean isLonLat) {
+        if (isLonLat && this.projInfo != null && !this.projInfo.isLonLat()) {
+            Point ps = new Point(new Coordinate(text.getX(), text.getY()));
+            Point nps = ProjectionUtil.projectPointShape(ps, ProjectionInfo.LONG_LAT, this.projInfo);
+            if (nps != null) {
+                text.setX(nps.getCoordinate().x);
+                text.setY(nps.getCoordinate().y);
+            }
+        }
+        super.addText(text);
     }
 
     @Override

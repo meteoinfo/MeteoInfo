@@ -6,6 +6,7 @@ import org.meteoinfo.chart.jogl.tessellator.TriangleTessellator;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.LinearRing;
 import org.meteoinfo.geometry.Polygon;
+import org.meteoinfo.geometry.legend.ColorBreak;
 import org.meteoinfo.geometry.legend.LegendScheme;
 import org.meteoinfo.geometry.legend.PolygonBreak;
 import org.meteoinfo.ndarray.Array;
@@ -429,7 +430,13 @@ public class PolygonGraphicCollection extends GraphicCollection implements Polyg
         // --- Phase 3: Single-pass deduplication + incremental output population ---
         for (int polyIdx = 0; polyIdx < triangles.size(); polyIdx++) {
             List<Triangle> list = triangles.get(polyIdx);
-            Color color = this.getGraphicN(polyIdx).legendBreak.getColor();
+            ColorBreak cb = this.getGraphicN(polyIdx).getLegendBreak();
+            //Graphics without a legend break (values outside the legend scheme
+            //range) are not drawn.
+            if (cb == null) {
+                continue;
+            }
+            Color color = cb.getColor();
             float[] colors = color.getRGBComponents(null);
 
             for (Triangle triangle : list) {
@@ -532,7 +539,13 @@ public class PolygonGraphicCollection extends GraphicCollection implements Polyg
         if (subdivide) {
             List<List<Triangle>> triangles = new ArrayList<>();
             for (int i = 0; i < this.getNumGraphics(); i++) {
-                List<Triangle> ts1 = TriangleTessellator.tessellate((PolygonGraphic) this.getGraphicN(i));
+                PolygonGraphic pg = (PolygonGraphic) this.getGraphicN(i);
+                if (pg.getLegendBreak() == null) {
+                    //No legend break: the graphic is not drawn
+                    triangles.add(new ArrayList<>());
+                    continue;
+                }
+                List<Triangle> ts1 = TriangleTessellator.tessellate(pg);
                 List<Triangle> ts2 = new ArrayList<>();
                 for (Triangle triangle : ts1) {
                     ts2.addAll(TriangleTessellator.subdivideEquilateral(triangle, 3.0f));
@@ -547,7 +560,12 @@ public class PolygonGraphicCollection extends GraphicCollection implements Polyg
         } else {
             List<List<Triangle>> triangles = new ArrayList<>();
             for (int i = 0; i < this.getNumGraphics(); i++) {
-                triangles.add(TriangleTessellator.tessellate((PolygonGraphic) this.getGraphicN(i)));
+                PolygonGraphic pg = (PolygonGraphic) this.getGraphicN(i);
+                if (pg.getLegendBreak() == null) {
+                    triangles.add(new ArrayList<>());
+                    continue;
+                }
+                triangles.add(TriangleTessellator.tessellate(pg));
             }
 
             Object[] r = getVertices(triangles);

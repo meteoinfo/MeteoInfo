@@ -17,6 +17,7 @@ import org.meteoinfo.geometry.Geometry;
 import org.meteoinfo.geometry.LineString;
 import org.meteoinfo.geometry.MultiLineString;
 import org.meteoinfo.geometry.legend.ColorBreak;
+import org.meteoinfo.geometry.legend.ColorBreak;
 import org.meteoinfo.geometry.legend.ColorBreakCollection;
 import org.meteoinfo.geometry.legend.PolylineBreak;
 import org.meteoinfo.geometry.legend.LegendScheme;
@@ -264,8 +265,11 @@ public class SphericalTransform {
                     Geometry shape = gg.getGraphicN(0).getGeometry();
                     boolean isTess = false;
                     if (shape instanceof MultiPolygon) {
-                        PolygonBreak pb = (PolygonBreak) gg.getGraphicN(0).getLegendBreak();
-                        isTess = pb.isDrawFill();
+                        ColorBreak cb = gg.getGraphicN(0).getLegendBreak();
+                        if (cb instanceof PolygonBreak) {
+                            PolygonBreak pb = (PolygonBreak) cb;
+                            isTess = pb.isDrawFill();
+                        }
                     }
                     if (shape instanceof WindArrow3D) {
                         transformArrow((WindArrow3D) shape);

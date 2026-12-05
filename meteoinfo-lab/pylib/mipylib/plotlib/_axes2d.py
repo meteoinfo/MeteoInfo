@@ -1853,7 +1853,11 @@ class Axes2D(object):
             x = np.asarray(args[0])
             y = np.asarray(args[1])
 
-        s = kwargs.pop('s', 8)
+        s = kwargs.pop('s', None)
+        if s is None:
+            s = kwargs.pop('size', 8)
+        else:
+            kwargs.pop('size', None)
         c = kwargs.pop('c', None)
 
         # Add data series
@@ -2183,6 +2187,8 @@ class Axes2D(object):
             eline = PolylineBreak()
         eline.setDrawSymbol(False)
         eline.setStyle(LineStyles.SOLID)
+        # The error bar lines are helper graphics: no legend caption
+        eline.setCaption('')
         if not ecolor is None:
             ecolor = plotutil.getcolor(ecolor)
             eline.setColor(ecolor)

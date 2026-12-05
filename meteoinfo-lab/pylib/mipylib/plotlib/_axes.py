@@ -102,15 +102,18 @@ class Axes(object):
                 # MATLAB default: the outer box fills the figure and the
                 # plot box is derived from it after removing labels/titles.
                 outerposition = [0, 0, 1, 1]
-            self.active_outerposition(True)
-        else:
-            self.active_outerposition(False)
-        self.position = position
+        #Set the values directly so the setters do not change the layout mode
+        self._axes.setPosition(position)
         if not outerposition is None:
-            self.outerposition = outerposition
-            if not position_specified:
-                self.active_outerposition(True)
-        facecolor = kwargs.pop('facecolor', None)
+            self._axes.setOuterPosition(outerposition)
+        #Outer position is the default layout; an explicit position keeps the
+        #plot box fixed and only decorations are laid out around it.
+        self.active_outerposition(not position_specified)
+        facecolor = kwargs.pop('bgcolor', None)
+        if facecolor is None:
+            facecolor = kwargs.pop('facecolor', None)
+        else:
+            kwargs.pop('facecolor', None)
         if not facecolor is None:
             facecolor = plotutil.getcolor(facecolor)
             self._axes.setBackground(facecolor)
@@ -270,6 +273,9 @@ class Axes(object):
             height] in normalized (0, 1) units
         """
         self._axes.setPosition(pos)
+        #Setting the position explicitly makes the plot box fixed (MATLAB
+        #PositionConstraint inner): the outer position no longer controls it.
+        self._axes.setOuterPosActive(False)
         self.stale = True
 
     @property
@@ -291,6 +297,9 @@ class Axes(object):
             height] in normalized (0, 1) units
         """
         self._axes.setOuterPosition(pos)
+        #An explicit outer position makes the outer box authoritative again
+        #(MATLAB PositionConstraint outer).
+        self._axes.setOuterPosActive(True)
         self.stale = True
 
     def active_outerposition(self, active):
@@ -1756,7 +1765,11 @@ class Axes(object):
             x = np.asarray(args[0])
             y = np.asarray(args[1])
 
-        s = kwargs.pop('s', 8)
+        s = kwargs.pop('s', None)
+        if s is None:
+            s = kwargs.pop('size', 8)
+        else:
+            kwargs.pop('size', None)
         c = kwargs.pop('c', None)
 
         # Add data series
@@ -2086,6 +2099,8 @@ class Axes(object):
             eline = PolylineBreak()
         eline.setDrawSymbol(False)
         eline.setStyle(LineStyles.SOLID)
+        # The error bar lines are helper graphics: no legend caption
+        eline.setCaption('')
         if not ecolor is None:
             ecolor = plotutil.getcolor(ecolor)
             eline.setColor(ecolor)
@@ -2590,6 +2605,9 @@ class Axes(object):
             string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
             color args (string, float, rgb, etc), different levels will be plotted in different colors in 
             the order specified.
+        :param symbolspec: (*LegendScheme*) Optional legend scheme (from
+            ``makesymbolspec``). Its break values are used as the contour levels
+            and its breaks define the color/linestyle/linewidth of each level.
         :param smooth: (*boolean*) Smooth contour lines or not.
         
         :returns: (*graphics*) Contour graphics created from array data.
@@ -2618,19 +2636,25 @@ class Axes(object):
         if y.ndim == 2:
             y = y[:,0]
 
-        if len(args) > 0:
-            level_arg = args[0]
-            if isinstance(level_arg, int):
-                cn = level_arg
-                ls = LegendManage.createLegendScheme(a.min(), a.max(), cn, cmap)
+        symbolspec = kwargs.pop('symbolspec', None)
+        if symbolspec is not None:
+            #Use the user legend scheme: its break values are the contour
+            #levels and its breaks supply line color/style/width per level.
+            ls = symbolspec.convertTo(GeometryType.LINESTRING)
+        else:
+            if len(args) > 0:
+                level_arg = args[0]
+                if isinstance(level_arg, int):
+                    cn = level_arg
+                    ls = LegendManage.createLegendScheme(a.min(), a.max(), cn, cmap)
+                else:
+                    if isinstance(level_arg, NDArray):
+                        level_arg = level_arg.aslist()
+                    ls = LegendManage.createLegendScheme(a.min(), a.max(), level_arg, cmap)
             else:
-                if isinstance(level_arg, NDArray):
-                    level_arg = level_arg.aslist()
-                ls = LegendManage.createLegendScheme(a.min(), a.max(), level_arg, cmap)
-        else:    
-            ls = LegendManage.createLegendScheme(a.min(), a.max(), cmap)
-        ls = ls.convertTo(GeometryType.LINESTRING)
-        plotutil.setlegendscheme(ls, **kwargs)
+                ls = LegendManage.createLegendScheme(a.min(), a.max(), cmap)
+            ls = ls.convertTo(GeometryType.LINESTRING)
+            plotutil.setlegendscheme(ls, **kwargs)
         
         smooth = kwargs.pop('smooth', True)
         zdir = kwargs.pop('zdir', 'z')
@@ -2727,6 +2751,9 @@ class Axes(object):
             string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
             color args (string, float, rgb, etc), different levels will be plotted in different colors in 
             the order specified.
+        :param symbolspec: (*LegendScheme*) Optional legend scheme (from
+            ``makesymbolspec``). Its break values are used as the contour levels
+            and its breaks define the color/linestyle/linewidth of each level.
         :param smooth: (*boolean*) Smooth contour lines or not.
         
         :returns: (*VectoryLayer*) Contour VectoryLayer created from array data.
@@ -2763,16 +2790,27 @@ class Axes(object):
             else:
                 if isinstance(level_arg, NDArray):
                     level_arg = level_arg.aslist()
-                ls = LegendManage.createLegendScheme(a.min(), a.max(), level_arg, cmap)
+                #Filled contours use the intervals between the levels: build a
+                #graduated scheme directly so a color list with as many colors
+                #as levels does not collapse into unique value breaks
+                ls = LegendManage.createLegendScheme(a.min(), a.max(), level_arg, cmap,
+                    LegendType.GRADUATED_COLOR, GeometryType.POLYGON, False, fill_value)
         else:    
             ls = LegendManage.createLegendScheme(a.min(), a.max(), cmap)
         ls = ls.convertTo(GeometryType.POLYGON)
         if not kwargs.has_key('edgecolor'):
             kwargs['edgecolor'] = None
+        if not kwargs.has_key('extend'):
+            #Default: filled contours extend the colors to the data range
+            #(under/over classes), like the 2-D axes' contourf.
+            kwargs['extend'] = 'both'
         plotutil.setlegendscheme(ls, **kwargs)
         
         smooth = kwargs.pop('smooth', True)
         zdir = kwargs.pop('zdir', 'z')
+        order = kwargs.pop('order', None)
+        if order is None:
+            order = kwargs.pop('zorder', None)
         if zdir == 'xy':
             sepoint = kwargs.pop('sepoint', [0,0,1,1])
             igraphic = GraphicFactory.createContourPolygons(x.asarray(), y.asarray(), a.asarray(), offset, zdir, ls, smooth, \
@@ -2782,7 +2820,7 @@ class Axes(object):
 
         visible = kwargs.pop('visible', True)
         if visible:
-            self.add_graphic(igraphic)
+            self.add_graphic(igraphic, zorder=order)
         return igraphic
 
     def imshow(self, *args, **kwargs):
@@ -5628,19 +5666,23 @@ class Axes(object):
         if y.ndim == 2:
             y = y[:,0]
 
-        if len(args) > 0:
-            level_arg = args[0]
-            if isinstance(level_arg, int):
-                cn = level_arg
-                ls = LegendManage.createLegendScheme(z.min(), z.max(), cn, cmap)
-            else:
-                if isinstance(level_arg, NDArray):
-                    level_arg = level_arg.aslist()
-                ls = LegendManage.createLegendScheme(z.min(), z.max(), level_arg, cmap)
+        symbolspec = kwargs.pop('symbolspec', None)
+        if symbolspec is not None:
+            ls = symbolspec.convertTo(GeometryType.LINESTRING)
         else:
-            ls = LegendManage.createLegendScheme(z.min(), z.max(), cmap)
-        ls = ls.convertTo(GeometryType.LINESTRING)
-        plotutil.setlegendscheme(ls, **kwargs)
+            if len(args) > 0:
+                level_arg = args[0]
+                if isinstance(level_arg, int):
+                    cn = level_arg
+                    ls = LegendManage.createLegendScheme(z.min(), z.max(), cn, cmap)
+                else:
+                    if isinstance(level_arg, NDArray):
+                        level_arg = level_arg.aslist()
+                    ls = LegendManage.createLegendScheme(z.min(), z.max(), level_arg, cmap)
+            else:
+                ls = LegendManage.createLegendScheme(z.min(), z.max(), cmap)
+            ls = ls.convertTo(GeometryType.LINESTRING)
+            plotutil.setlegendscheme(ls, **kwargs)
 
         smooth = kwargs.pop('smooth', False)
         igraphic = GraphicFactory.createContourLines3D(x.asarray(), y.asarray(), z.asarray(), ls, smooth)

@@ -171,6 +171,7 @@ class Figure(JFigure, _FigureBase):
             ax = Axes3D()
         else:
             ax = Axes()
+        position_specified = position is not None
         if position is None:
             position = [0.13, 0.11, 0.775, 0.815]
             ax.active_outerposition(True)
@@ -179,7 +180,8 @@ class Figure(JFigure, _FigureBase):
         ax.position = position
         if not outerposition is None:
             ax.outerposition = outerposition
-            ax.active_outerposition(True)
+            if not position_specified:
+                ax.active_outerposition(True)
 
         return ax
 
@@ -677,7 +679,8 @@ class Figure(JFigure, _FigureBase):
         outerposition = kwargs.pop('outerposition', None)
         if not outerposition is None:
             ax.outerposition = outerposition
-            ax.active_outerposition(True)
+            if position is None:
+                ax.active_outerposition(True)
 
         # if isinstance(ax, MapAxes):
         # self.__set_axesm(ax, **kwargs)

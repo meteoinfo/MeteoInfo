@@ -831,14 +831,18 @@ public class GraphicFactory {
             gc.add(new Graphic(pls, cb));
         }
         gc.setSingleLegend(false);
-        PolylineBreak lb = (PolylineBreak) ecb.clone();
-        if (cb instanceof PolylineBreak)
-            lb.setDrawSymbol(((PolylineBreak)cb).isDrawSymbol());
-        else {
+        if (cb instanceof PolylineBreak) {
+            //The legend shows the data line/marker style (not the error bars)
+            PolylineBreak lb = (PolylineBreak) cb.clone();
+            lb.setDrawPolyline(((PolylineBreak) cb).isDrawPolyline());
+            lb.setCaption(cb.getCaption());
+            gc.setLegendBreak(lb);
+        } else {
+            PolylineBreak lb = (PolylineBreak) ecb.clone();
             lb.setSymbol((PointBreak) cb);
             lb.setCaption(cb.getCaption());
+            gc.setLegendBreak(lb);
         }
-        gc.setLegendBreak(lb);
 
         return gc;
     }
@@ -5743,7 +5747,19 @@ public class GraphicFactory {
             }
 
             v = polygon.lowValue;
-            cbb = (PolygonBreak) ls.findLegendBreak(v);
+            //With extend min/max only the requested out-of-range side is drawn
+            if (cValues.length > 0) {
+                ExtendType et = ls.getExtendType();
+                boolean extendMin = et == ExtendType.MIN || et == ExtendType.BOTH;
+                boolean extendMax = et == ExtendType.MAX || et == ExtendType.BOTH;
+                if (!extendMin && polygon.highValue <= cValues[0]) {
+                    continue;
+                }
+                if (!extendMax && polygon.lowValue >= cValues[cValues.length - 1]) {
+                    continue;
+                }
+            }
+            cbb = getPolygonBreak(ls, v);
             graphics.add(new PolygonGraphic(polygon, cbb));
         }
         graphics.setSingleLegend(false);
@@ -5927,7 +5943,19 @@ public class GraphicFactory {
             }
 
             v = polygon.lowValue;
-            cbb = (PolygonBreak) ls.findLegendBreak(v);
+            //With extend min/max only the requested out-of-range side is drawn
+            if (cValues.length > 0) {
+                ExtendType et = ls.getExtendType();
+                boolean extendMin = et == ExtendType.MIN || et == ExtendType.BOTH;
+                boolean extendMax = et == ExtendType.MAX || et == ExtendType.BOTH;
+                if (!extendMin && polygon.highValue <= cValues[0]) {
+                    continue;
+                }
+                if (!extendMax && polygon.lowValue >= cValues[cValues.length - 1]) {
+                    continue;
+                }
+            }
+            cbb = getPolygonBreak(ls, v);
             graphics.add(new PolygonGraphic(polygon, cbb));
         }
         graphics.setSingleLegend(false);
@@ -10257,6 +10285,52 @@ public class GraphicFactory {
         graphics.setLegendScheme(ls);
 
         return graphics;
+    }
+
+
+    /**
+     * Get a polygon break for a value. Values outside the legend scheme range
+     * use the under/over break when the scheme is extended.
+     *
+     * @param ls Legend scheme
+     * @param v Value
+     * @return Polygon break or null
+     */
+    private static PolygonBreak getPolygonBreak(LegendScheme ls, double v) {
+        if (ls.getLegendType() == LegendType.UNIQUE_VALUE) {
+            //Unique value breaks have start == end (e.g. levels 1 and 2 built
+            //from a color list), so the interval lookup fails - match the
+            //level value exactly, else use the nearest lower break.
+            ColorBreak nearest = null;
+            for (ColorBreak cb : ls.getLegendBreaks()) {
+                double start = Double.parseDouble(cb.getStartValue().toString());
+                if (MIMath.doubleEquals(v, start)) {
+                    return (PolygonBreak) cb;
+                }
+                if (start <= v) {
+                    nearest = cb;
+                }
+            }
+            return nearest == null ? null : (PolygonBreak) nearest;
+        }
+        ColorBreak cb = ls.findLegendBreak(v);
+        if (cb != null) {
+            return (PolygonBreak) cb;
+        }
+        java.util.List<ColorBreak> breaks = ls.getLegendBreaks();
+        if (breaks.isEmpty()) {
+            return null;
+        }
+        double first = Double.parseDouble(breaks.get(0).getStartValue().toString());
+        double last = Double.parseDouble(breaks.get(breaks.size() - 1).getEndValue().toString());
+        ExtendType et = ls.getExtendType();
+        if (v < first && (et == ExtendType.MIN || et == ExtendType.BOTH)) {
+            return (PolygonBreak) breaks.get(0);
+        }
+        if (v > last && (et == ExtendType.MAX || et == ExtendType.BOTH)) {
+            return (PolygonBreak) breaks.get(breaks.size() - 1);
+        }
+        return null;
     }
 
 }

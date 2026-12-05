@@ -1501,12 +1501,20 @@ class Axes3D(Axes2D):
             else:
                 if isinstance(level_arg, NDArray):
                     level_arg = level_arg.aslist()
-                ls = LegendManage.createLegendScheme(a.min(), a.max(), level_arg, cmap)
+                #Filled contours use the intervals between the levels: build a
+                #graduated scheme directly so a color list with as many colors
+                #as levels does not collapse into unique value breaks
+                ls = LegendManage.createLegendScheme(a.min(), a.max(), level_arg, cmap,
+                    LegendType.GRADUATED_COLOR, GeometryType.POLYGON, False, fill_value)
         else:    
             ls = LegendManage.createLegendScheme(a.min(), a.max(), cmap)
         ls = ls.convertTo(GeometryType.POLYGON)
         if not kwargs.has_key('edgecolor'):
             kwargs['edgecolor'] = None
+        if not kwargs.has_key('extend'):
+            #Default: filled contours extend the colors to the data range
+            #(under/over classes), like the 2-D axes' contourf.
+            kwargs['extend'] = 'both'
         plotutil.setlegendscheme(ls, **kwargs)
         
         smooth = kwargs.pop('smooth', True)

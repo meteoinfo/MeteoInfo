@@ -681,15 +681,19 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
 //                }
 //                break;
 //        }
+        this.mouseLastPos = e.getPoint();
     }
 
     void onMouseReleased(MouseEvent e) {
         this.dragMode = false;
+        //The release point is the end of the zoom rectangle
+        this.mouseLastPos = e.getPoint();
         Plot plot = selPlot(this.mouseDownPoint.x, this.mouseDownPoint.y);
         this.currentPlot = plot;
         switch (this.mouseMode) {
             case ZOOM_IN:
-                if (Math.abs(mouseLastPos.x - mouseDownPoint.x) > 5) {
+                if (Math.abs(mouseLastPos.x - mouseDownPoint.x) > 5
+                        || Math.abs(mouseLastPos.y - mouseDownPoint.y) > 5) {
                     if (plot instanceof AbstractPlot2D) {
                         AbstractPlot2D xyplot = (AbstractPlot2D) plot;
                         if (xyplot instanceof MapPlot) {
@@ -734,6 +738,28 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                             //this.paintGraphics();
                             this.repaintNew();
                         }
+                    } else if (plot instanceof Axes) {
+                        //GL axes: map the dragged rectangle to data coordinates
+                        Axes glPlot = (Axes) plot;
+                        Rectangle2D ga = glPlot.getGraphArea();
+                        if (ga != null && ga.getWidth() > 0 && ga.getHeight() > 0) {
+                            Extent ext = glPlot.getDrawExtent();
+                            double fx1 = (mouseDownPoint.x - ga.getX()) / ga.getWidth();
+                            double fy1 = (mouseDownPoint.y - ga.getY()) / ga.getHeight();
+                            double fx2 = (mouseLastPos.x - ga.getX()) / ga.getWidth();
+                            double fy2 = (mouseLastPos.y - ga.getY()) / ga.getHeight();
+                            fx1 = Math.max(0.0, Math.min(1.0, fx1));
+                            fx2 = Math.max(0.0, Math.min(1.0, fx2));
+                            fy1 = Math.max(0.0, Math.min(1.0, fy1));
+                            fy2 = Math.max(0.0, Math.min(1.0, fy2));
+                            double x1 = ext.minX + Math.min(fx1, fx2) * ext.getWidth();
+                            double x2 = ext.minX + Math.max(fx1, fx2) * ext.getWidth();
+                            double y1 = ext.maxY - Math.max(fy1, fy2) * ext.getHeight();
+                            double y2 = ext.maxY - Math.min(fy1, fy2) * ext.getHeight();
+                            glPlot.setDrawExtent(new Extent(x1, x2, y1, y2,
+                                    ext.minZ, ext.maxZ));
+                            this.repaint();
+                        }
                     }
                 }
                 break;
@@ -756,6 +782,18 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                         xyplot.setDrawExtent(extent);
                         //this.paintGraphics();
                         this.repaintNew();
+                    } else if (plot instanceof Axes) {
+                        //GL axes: expand the draw extent around its center
+                        Axes glPlot = (Axes) plot;
+                        Extent ext = glPlot.getDrawExtent();
+                        double zoom = 1.5;
+                        double cx = (ext.minX + ext.maxX) * 0.5;
+                        double cy = (ext.minY + ext.maxY) * 0.5;
+                        double hw = ext.getWidth() * zoom * 0.5;
+                        double hh = ext.getHeight() * zoom * 0.5;
+                        glPlot.setDrawExtent(new Extent(cx - hw, cx + hw, cy - hh, cy + hh,
+                                ext.minZ, ext.maxZ));
+                        this.repaint();
                     }
                 }
                 break;

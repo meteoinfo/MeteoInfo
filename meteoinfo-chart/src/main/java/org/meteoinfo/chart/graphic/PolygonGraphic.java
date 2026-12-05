@@ -417,9 +417,9 @@ public class PolygonGraphic extends Graphic implements PolygonalGraphic {
      * @return The triangle
      */
     public Triangle getTriangle(float[] vData, int idx) {
-        Vector3f a = getVertex(vData, idx * 9);
-        Vector3f b = getVertex(vData, idx * 9 + 3);
-        Vector3f c = getVertex(vData, idx * 9 + 6);
+        Vector3f a = getVertex(vData, this.vertexIndices[idx * 3]);
+        Vector3f b = getVertex(vData, this.vertexIndices[idx * 3 + 1]);
+        Vector3f c = getVertex(vData, this.vertexIndices[idx * 3 + 2]);
 
         return new Triangle(a, b, c);
     }

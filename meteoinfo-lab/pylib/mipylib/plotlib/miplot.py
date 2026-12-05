@@ -974,7 +974,10 @@ def axes3dgl(*args, **kwargs):
     g_axes = ax
 
     if g_figure is None:
-        figure(**kwargs)
+        figkwargs = dict(kwargs)
+        figkwargs.pop('bgcolor', None)
+        figkwargs.pop('facecolor', None)
+        figure(**figkwargs)
     g_figure.add_axes(ax)
 
     draw_if_interactive()
@@ -993,7 +996,10 @@ def axes3d_map(*args, **kwargs):
     g_axes = ax
 
     if g_figure is None:
-        figure(**kwargs)
+        figkwargs = dict(kwargs)
+        figkwargs.pop('bgcolor', None)
+        figkwargs.pop('facecolor', None)
+        figure(**figkwargs)
     g_figure.add_axes(ax)
 
     draw_if_interactive()

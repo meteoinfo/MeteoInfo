@@ -69,7 +69,11 @@ public class Image extends Point {
      * @param value Interpolation object
      */
     public void setInterpolation(Object value){
-        this.interp = value;
+        if (value instanceof String) {
+            this.setInterpolation((String) value);
+        } else {
+            this.interp = value;
+        }
     }
     
     /**
@@ -77,13 +81,16 @@ public class Image extends Point {
      * @param value Interpolation string
      */
     public void setInterpolation(String value){
-        switch (value){
+        switch (value.toLowerCase()){
+            case "none":
             case "nearest":
                 this.interp = RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR;
                 break;
+            case "linear":
             case "bilinear":
                 this.interp = RenderingHints.VALUE_INTERPOLATION_BILINEAR;
                 break;
+            case "cubic":
             case "bicubic":
                 this.interp = RenderingHints.VALUE_INTERPOLATION_BICUBIC;
                 break;

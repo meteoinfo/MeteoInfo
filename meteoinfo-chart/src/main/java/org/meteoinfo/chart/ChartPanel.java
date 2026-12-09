@@ -71,7 +71,7 @@ import org.freehep.graphics2d.VectorGraphics;
 import org.freehep.graphicsio.emf.EMFGraphics2D;
 import org.freehep.graphicsio.pdf.PDFGraphics2D;
 import org.freehep.graphicsio.ps.PSGraphics2D;
-import org.meteoinfo.chart.jogl.EarthGLPlot;
+import org.meteoinfo.chart.jogl.EarthAxes;
 import org.meteoinfo.chart.jogl.Axes;
 import org.meteoinfo.chart.geo.MapPlot;
 import org.meteoinfo.chart.plot.Plot;
@@ -886,7 +886,7 @@ public class ChartPanel extends JPanel implements IChartPanel{
                                 float thetaY = 360.0f * ((float) (x - this.mouseLastPos.x) / size.width);
                                 float thetaX = 180.0f * ((float) (this.mouseLastPos.y - y) / size.height);
 
-                                if (plot3DGL instanceof EarthGLPlot) {
+                                if (plot3DGL instanceof EarthAxes) {
                                     float scale = plot3DGL.getScale();
                                     thetaY /= scale;
                                     thetaX /= scale;
@@ -914,7 +914,7 @@ public class ChartPanel extends JPanel implements IChartPanel{
                         } else if (SwingUtilities.isRightMouseButton(e)) {
                             Dimension size = e.getComponent().getSize();
                             float shift = 360.0f * ((float) (this.mouseLastPos.x - x) / size.width);
-                            if (plot3DGL instanceof EarthGLPlot) {
+                            if (plot3DGL instanceof EarthAxes) {
                                 float scale = plot3DGL.getScale();
                                 shift /= -scale;
                             }
@@ -930,7 +930,7 @@ public class ChartPanel extends JPanel implements IChartPanel{
                                 head = 0;
                             plot3DGL.setHeadAngle(head);
 
-                            if (plot3DGL instanceof EarthGLPlot) {
+                            if (plot3DGL instanceof EarthAxes) {
                                 shift = 180.0f * ((float) (this.mouseLastPos.y - y) / size.height);
                                 float pitch = plot3DGL.getPitchAngle() + shift;
                                 if (pitch > 0) {

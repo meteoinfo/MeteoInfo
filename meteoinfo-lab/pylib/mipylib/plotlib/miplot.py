@@ -450,7 +450,7 @@ def fill(x, y, color=None, **kwargs):
     return r
 
 
-@_copy_docstring_and_deprecators(Axes.fill)
+@_copy_docstring_and_deprecators(Axes.fill3)
 def fill3(x, y, z, color=None, **kwargs):
     global g_axes
     if g_axes is None:
@@ -459,7 +459,7 @@ def fill3(x, y, z, color=None, **kwargs):
         if not isinstance(g_axes, Axes):
             g_axes = axes3d()
 
-    r = g_axes.fill(x, y, z, color, **kwargs)
+    r = g_axes.fill3(x, y, z, color, **kwargs)
     if r is not None:
         draw_if_interactive()
     return r
@@ -483,7 +483,7 @@ def patch(x, y=None, **kwargs):
     return r
 
 
-@_copy_docstring_and_deprecators(Axes.patch)
+@_copy_docstring_and_deprecators(Axes.patch3)
 def patch3(*args, **kwargs):
     global g_axes
     if g_axes is None:
@@ -492,7 +492,7 @@ def patch3(*args, **kwargs):
         if not isinstance(g_axes, Axes):
             g_axes = axes3d()
 
-    r = g_axes.patch(*args, **kwargs)
+    r = g_axes.patch3(*args, **kwargs)
     if r is not None:
         draw_if_interactive()
     return r

@@ -973,7 +973,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                                 float thetaY = 360.0f * ((float) (x - this.mouseLastPos.x) / size.width);
                                 float thetaX = 180.0f * ((float) (this.mouseLastPos.y - y) / size.height);
 
-                                if (glPlot instanceof EarthGLPlot) {
+                                if (glPlot instanceof EarthAxes) {
                                     float scale = glPlot.getScale();
                                     thetaY /= scale;
                                     thetaX /= scale;
@@ -1001,7 +1001,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                         } else if (SwingUtilities.isRightMouseButton(e)) {
                             Dimension size = e.getComponent().getSize();
                             float shift = 360.0f * ((float) (this.mouseLastPos.x - x) / size.width);
-                            if (glPlot instanceof EarthGLPlot) {
+                            if (glPlot instanceof EarthAxes) {
                                 float scale = glPlot.getScale();
                                 shift /= -scale;
                             }
@@ -1017,7 +1017,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                                 head = 0;
                             glPlot.setHeadAngle(head);
 
-                            if (glPlot instanceof EarthGLPlot) {
+                            if (glPlot instanceof EarthAxes) {
                                 shift = 180.0f * ((float) (this.mouseLastPos.y - y) / size.height);
                                 float pitch = glPlot.getPitchAngle() + shift;
                                 if (pitch > 0) {
@@ -1234,7 +1234,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                 dx = Math.max(dx, -extent.getWidth() * 0.45);
                 dy = Math.max(dy, -extent.getHeight() * 0.45);
             }
-            if (glPlot instanceof EarthGLPlot) {
+            if (glPlot instanceof EarthAxes) {
                 double dz = extent.getZLength() * zoomF;
                 if (zoomF < 0) {
                     dz = Math.max(dz, -extent.getZLength() * 0.45);

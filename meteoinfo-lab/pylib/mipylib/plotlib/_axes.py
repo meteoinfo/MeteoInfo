@@ -13,7 +13,8 @@ from org.meteoinfo.geo.layer import LayerTypes
 from org.meteoinfo.geo.io import GraphicUtil
 from org.meteoinfo.geometry import GeometryType, Extent
 from org.meteoinfo.chart.graphic import Graphic, GraphicCollection, ModelGraphic
-from org.meteoinfo.chart.jogl import Axes as JAxes, GLForm, JOGLUtil, EarthGLPlot, MapGLPlot
+from org.meteoinfo.chart.jogl import Axes as JAxes, GLForm, JOGLUtil
+from org.meteoinfo.chart.jogl import MapAxes as JMapAxes, EarthAxes as JEarthAxes
 from org.meteoinfo.math.interpolate import InterpolationMethod
 from org.meteoinfo.image import ImageUtil
 from org.meteoinfo.chart.transform import GeoTransform
@@ -157,7 +158,11 @@ class Axes(object):
             self._axes.setAxesZoom(axes_zoom)
         aspect = kwargs.pop('aspect', None)
         if not aspect is None:
-            self._axes.setAspectType(AspectType.valueOf(aspect.upper()))
+            if isinstance(aspect, (int, long, float)):
+                self._axes.setAspect(float(aspect))
+                self._axes.setAspectType(AspectType.RATIO)
+            else:
+                self._axes.setAspectType(AspectType.valueOf(aspect.upper()))
         distance = kwargs.pop('distance', None)
         if not distance is None:
             self._axes.setDistance(distance)
@@ -370,7 +375,8 @@ class Axes(object):
 
         :param clip: (*bool*) Clip or not
         """
-        self._axes.setClip(clip)
+        if hasattr(self._axes, 'setClip'):
+            self._axes.setClip(clip)
         self.stale = True
 
     def get_title(self, loc='center'):
@@ -897,9 +903,8 @@ class Axes(object):
 
         :param extent: The extent
         """
-        if not self._axes.isFixDrawExtent():
+        if not self._axes.isFixExtent():
             self._axes.setDrawExtent(extent.clone())
-            self._axes.setExtent(extent.clone())
         self.stale = True
 
     def twinx(self):
@@ -1328,7 +1333,8 @@ class Axes(object):
         :param patch: (*Graphic or list of graphics*) The patch(s) to be added.
         """
         if isinstance(patch, (list, tuple)):
-            self._axes.addGraphics(patch)
+            for p in patch:
+                self._axes.addGraphic(p)
         else:
             self._axes.addGraphic(patch)
         self._axes.setAutoExtent()
@@ -1744,12 +1750,20 @@ class Axes(object):
         """
         Make a scatter plot of x vs y, where x and y are sequence like objects of the same lengths.
         
-        :param x: (*array_like*) Input x data.
+        :param x: (*array_like*) Input x data. It can also be a 2-D data array with
+            dimension values as x and y coordinates.
         :param y: (*array_like*) Input y data.
+        :param z: (*array_like*) Optional. Z value data used to color the points and
+            to label them. It can also be a 2-D data array with x and y as 1-D
+            coordinate arrays.
         :param s: (*int*) Size of points.
         :param c: (*Color or array*) Color of the points. Or z values.
         :param alpha: (*int*) The alpha blending value, between 0 (transparent) and 1 (opaque).
-        :param marker: (*string*) Marker of the points.
+        :param marker: (*string*) Marker of the points. Use ``'image'`` to draw an
+            image file or ``'font'`` to draw a character of a font.
+        :param imagepath: (*string*) Image file path. Only valid when *marker* is ``'image'``.
+        :param fontname: (*string*) Font name. Only valid when *marker* is ``'font'``.
+        :param charindex: (*int*) Character index. Only valid when *marker* is ``'font'``.
         :param label: (*string*) Label of the point series.
         :param levels: (*array_like*) Optional. A list of floating point numbers indicating the level
             points to draw, in increasing order.
@@ -1757,13 +1771,26 @@ class Axes(object):
         :returns: Points legend break.
         """
         n = len(args)
+        zdata = None
         if n == 1:
             a = args[0]
             y = a.dimvalue(0)
             x = a.dimvalue(1)
+            if a.ndim == 2:
+                x, y = np.meshgrid(x, y)
+            zdata = a
         else:
             x = np.asarray(args[0])
             y = np.asarray(args[1])
+            if n > 2 and not args[2] is None:
+                zdata = np.asarray(args[2])
+                if zdata.ndim == 2 and x.ndim == 1 and y.ndim == 1:
+                    x, y = np.meshgrid(x, y)
+
+        if x.size != y.size:
+            raise ValueError('x and y must be the same size!')
+        if not zdata is None and zdata.size != x.size:
+            raise ValueError('Sizes of x, y and data are not the same!')
 
         s = kwargs.pop('s', None)
         if s is None:
@@ -1771,6 +1798,8 @@ class Axes(object):
         else:
             kwargs.pop('size', None)
         c = kwargs.pop('c', None)
+        if c is None and not zdata is None:
+            c = zdata
 
         # Add data series
         label = kwargs.pop('label', 'S_0')
@@ -1788,7 +1817,7 @@ class Axes(object):
             if x.size == c.size:
                 is_value = True
         elif isinstance(c, (list, tuple)):
-            if len(x) == len(c) and isinstance(c[0], (int, long, float)):
+            if x.size == len(c) and isinstance(c[0], (int, long, float)):
                 is_value = True
 
         if is_value:
@@ -1796,17 +1825,33 @@ class Axes(object):
             if ls is None:
                 if isinstance(c, (list, tuple)):
                     c = np.array(c)
-                levels = kwargs.pop('levs', None)
-                if levels is None:
-                    levels = kwargs.pop('levels', None)
-                if levels is None:
-                    cnum = kwargs.pop('cnum', None)
-                    if cnum is None:
-                        ls = plotutil.getlegendscheme([], c.min(), c.max(), **kwargs)
-                    else:
-                        ls = plotutil.getlegendscheme([cnum], c.min(), c.max(), **kwargs)
+                # One legend break for each point if colors, sizes or markers
+                # are specified for all points
+                isunique = False
+                colors = kwargs.get('colors', None)
+                if isinstance(colors, (list, tuple)) and len(colors) == x.size:
+                    isunique = True
+                if isinstance(s, (list, tuple, NDArray)) and len(s) == x.size:
+                    isunique = True
+                marker = kwargs.get('marker', None)
+                if isinstance(marker, (list, tuple, NDArray)) and len(marker) == x.size:
+                    isunique = True
+                if isunique:
+                    ls = LegendManage.createUniqValueLegendScheme(x.size, GeometryType.POINT)
                 else:
-                    ls = plotutil.getlegendscheme([levels], c.min(), c.max(), **kwargs)
+                    levels = kwargs.pop('levs', None)
+                    if levels is None:
+                        levels = kwargs.pop('levels', None)
+                    if levels is None and n > 3:
+                        levels = args[3]
+                    if levels is None:
+                        cnum = kwargs.pop('cnum', None)
+                        if cnum is None:
+                            ls = plotutil.getlegendscheme([], c.min(), c.max(), **kwargs)
+                        else:
+                            ls = plotutil.getlegendscheme([cnum], c.min(), c.max(), **kwargs)
+                    else:
+                        ls = plotutil.getlegendscheme([levels], c.min(), c.max(), **kwargs)
                 ls = plotutil.setlegendscheme_point(ls, **kwargs)
                 if isinstance(s, int):
                     for lb in ls.getLegendBreaks():
@@ -2248,7 +2293,8 @@ class Axes(object):
         self.add_graphic(graphics, zorder=zorder)
         if autowidth:
             barswidth = kwargs.pop('barswidth', 0.8)
-            self._axes.setBarsWidth(barswidth)
+            if hasattr(self._axes, 'setBarsWidth'):
+                self._axes.setBarsWidth(barswidth)
         self._axes.setAutoExtent()
 
         return graphics
@@ -2378,7 +2424,8 @@ class Axes(object):
 
         if autoheight:
             barsheight = kwargs.pop('barsheight', 0.8)
-            self._axes.setBarsWidth(barsheight)
+            if hasattr(self._axes, 'setBarsWidth'):
+                self._axes.setBarsWidth(barsheight)
         self._axes.setAutoExtent()
 
         return graphics
@@ -2834,13 +2881,27 @@ class Axes(object):
             to draw, in increasing order.
         :param cmap: (*string*) Color map string.
         :param colors: (*list*) If None (default), the colormap specified by cmap will be used. If a 
-            string, like 闁炽儲螠闁?or 闁炽儲螠ed闁? all levels will be plotted in this color. If a tuple of matplotlib 
+            string, all levels will be plotted in this color. If a tuple of 
             color args (string, float, rgb, etc.), different levels will be plotted in different colors in
             the order specified.
+        :param interpolation: (*string*) Image interpolation method: ``'none'`` (default, no smoothing),
+            ``'nearest'``, ``'bilinear'`` or ``'bicubic'``.
+        :param norm: (*Normalize*) Normalize instance used to scale the data values to the
+            ``[0, 1]`` interval before mapping them to colors. If given, *vmin* and *vmax*
+            can not be used. Default is ``None``.
+        :param vmin: (*float*) Minimum data value. Used to create a ``Normalize`` instance
+            when *norm* is ``None``.
+        :param vmax: (*float*) Maximum data value. Used to create a ``Normalize`` instance
+            when *norm* is ``None``.
         
         :returns: (*RasterLayer*) RasterLayer created from array data.
         """
         n = len(args)
+        norm = kwargs.pop('norm', None)
+        vmin = kwargs.pop('vmin', None)
+        vmax = kwargs.pop('vmax', None)
+        if norm is not None and (vmin is not None or vmax is not None):
+            raise ValueError('Passing a Normalize instance simultaneously with vmin/vmax is not supported.')
         cmap = plotutil.getcolormap(**kwargs)
         fill_value = kwargs.pop('fill_value', -9999.0)
         xaxistype = None
@@ -2911,10 +2972,24 @@ class Axes(object):
                     if isinstance(level_arg, NDArray):
                         level_arg = level_arg.aslist()
                     ls = LegendManage.createImageLegend(arr._array, level_arg, cmap)
+                ls = ls.convertTo(GeometryType.IMAGE)
+                plotutil.setlegendscheme(ls, **kwargs)
             else:
-                ls = plotutil.getlegendscheme(args, arr.min(), arr.max(), **kwargs)
-            ls = ls.convertTo(GeometryType.IMAGE)
-            plotutil.setlegendscheme(ls, **kwargs)
+                if vmin is None:
+                    vmin = float(arr.min())
+                if vmax is None:
+                    vmax = float(arr.max())
+                ls = plotutil.getlegendscheme([], vmin, vmax, **kwargs)
+                ls = ls.convertTo(GeometryType.IMAGE)
+                plotutil.setlegendscheme(ls, **kwargs)
+                if norm is None:
+                    norm = colors.Normalize(vmin, vmax)
+                if not isinstance(norm, colors.BoundaryNorm):
+                    jnorm = norm._norm if isinstance(norm, colors.Normalize) else norm
+                    if not jnorm.isScaled():
+                        jnorm.autoScaleNull(arr._array)
+                    ls.setColorMap(cmap)
+                    ls.setNormalize(jnorm)
             if zdir == 'xy':
                 sepoint = kwargs.pop('sepoint', [0,0,1,1])
             else:
@@ -3235,7 +3310,41 @@ class Axes(object):
         """
         pass
 
-    def fill(self, x, y, z, color=None, **kwargs):
+
+    def fill(self, x, y, color=None, **kwargs):
+        """
+        Plot filled polygons.
+
+        - To plot one region, specify x and y as vectors.
+        - To plot multiple regions, specify x and y as matrices where each column corresponds to a polygon.
+
+        :param x: (*array_like*) X coordinates for each vertex.
+        :param y: (*array_like*) Y coordinates for each vertex.
+        :param color: (*Color*) Fill color.
+
+        :return: Filled polygons
+        """
+        if color is not None:
+            kwargs['facecolor'] = color
+        #lbreak, isunique = plotutil.getlegendbreak('polygon', **kwargs)
+
+        x = np.asarray(x)
+        y = np.asarray(y)
+        if x.ndim == 1 and x.contains_nan():
+            x = np.split_array_by_nan(x)
+        if y.ndim == 1 and y.contains_nan():
+            y = np.split_array_by_nan(y)
+
+        graphics = PolyCollection(None, xyz_data=[x, y], **kwargs)
+
+        zorder = kwargs.pop('zorder', None)
+        self.add_graphic(graphics, zorder=zorder)
+        self._axes.setAutoExtent()
+
+        return graphics
+
+
+    def fill3(self, x, y, z, color=None, **kwargs):
         """
         Plot filled polygons.
 
@@ -3272,7 +3381,36 @@ class Axes(object):
 
         return graphics
 
-    def patch(self, *args, **kwargs):
+
+    def patch(self, x, y=None, **kwargs):
+        """
+        Create one or more filled polygons.
+
+        :param x: (*array_like*) X coordinates for each vertex. X should be Polygon if y
+            is None.
+        :param y: (*array_like*) Y coordinates for each vertex.
+        """
+        if y is None:
+            lbreak, isunique = plotutil.getlegendbreak('polygon', **kwargs)
+            graphics = Graphic(x, lbreak)
+        else:
+            x = np.asarray(x)
+            y = np.asarray(y)
+            if x.ndim == 1 and x.contains_nan():
+                x = np.split_array_by_nan(x)
+            if y.ndim == 1 and y.contains_nan():
+                y = np.split_array_by_nan(y)
+            #graphics = GraphicFactory.createPolygons(x._array, y._array, lbreak)
+            graphics = PolyCollection(None, xyz_data=[x, y], **kwargs)
+
+        zorder = kwargs.pop('zorder', None)
+        self.add_graphic(graphics, zorder=zorder)
+        self._axes.setAutoExtent()
+
+        return graphics
+
+
+    def patch3(self, *args, **kwargs):
         """
         Create filled 3D patches.
 
@@ -3347,6 +3485,8 @@ class Axes(object):
         :param y2: (*array_like*) An N-length array (or scalar) of the y data.
         :param where: (*array_like*) If None, default to fill between everywhere. If not None, it is an 
             N-length boolean array and the fill will only happen over the regions where ``where==True``.
+        :param edgecolor: (*Color*) Color of the polygon edge. Default is black color. Edge line will 
+            not be plotted if ``edgecolor`` is ``None``.
         """
         #Get dataset
         global gca   
@@ -3377,8 +3517,6 @@ class Axes(object):
         #Set plot data styles
         if not 'fill' in kwargs:
             kwargs['fill'] = True
-        if not 'edge' in kwargs:
-            kwargs['edge'] = False
         pb, isunique = plotutil.getlegendbreak('polygon', **kwargs)
         pb.setCaption(label)
         
@@ -3526,7 +3664,8 @@ class Axes(object):
         self._axes.getAxis(Location.LEFT).setVisible(False)
         self._axes.getAxis(Location.TOP).setVisible(False)
         self._axes.getAxis(Location.RIGHT).setVisible(False)
-        self._axes.setClip(False)
+        if hasattr(self._axes, 'setClip'):
+            self._axes.setClip(False)
 
         return tuple(graphics)
 
@@ -7195,7 +7334,7 @@ class MapAxes(Axes):
         :param plot: (*EarthPlot3D*) Plot.
         """
         if plot is None:
-            self._axes = MapGLPlot()
+            self._axes = JMapAxes()
         else:
             self._axes = plot
 
@@ -7242,7 +7381,7 @@ class EarthAxes(Axes):
         :param plot: (*EarthPlot3D*) Plot.
         """
         if plot is None:
-            self._axes = EarthGLPlot()
+            self._axes = JEarthAxes()
         else:
             self._axes = plot
 

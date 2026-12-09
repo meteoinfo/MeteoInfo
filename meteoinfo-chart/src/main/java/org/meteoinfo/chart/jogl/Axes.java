@@ -36,6 +36,7 @@ import org.meteoinfo.render.java2d.Draw;
 import org.meteoinfo.render.java2d.StringType;
 import org.meteoinfo.geometry.colors.BoundaryNorm;
 import org.meteoinfo.geometry.colors.ExtendType;
+import org.meteoinfo.geometry.colors.LogNorm;
 import org.meteoinfo.geometry.colors.Normalize;
 import org.meteoinfo.chart.graphic.Graphic;
 import org.meteoinfo.chart.graphic.GraphicCollection;
@@ -50,6 +51,7 @@ import org.scilab.forge.jlatexmath.TeXIcon;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.geom.Arc2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
@@ -142,6 +144,12 @@ public class Axes extends Plot {
     protected float headAngle;
     protected float pitchAngle;
     protected AspectType aspectType = AspectType.AUTO;
+    /**
+     * Aspect ratio (y unit length / x unit length on screen) used when the
+     * aspect type is {@link AspectType#RATIO}, like matplotlib
+     * {@code set_aspect(aspect)} with a numeric value.
+     */
+    protected double aspect = 1.0;
     /**
      * Whether the 3-D plot box is stretched to fill the axes position area.
      * <p>
@@ -1163,6 +1171,27 @@ public class Axes extends Plot {
                 }
             });
         }
+    }
+
+    /**
+     * Get aspect ratio. It is the ratio of the y unit length to the x unit
+     * length on screen and is only used when the aspect type is
+     * {@link AspectType#RATIO}.
+     *
+     * @return Aspect ratio
+     */
+    public double getAspect() {
+        return this.aspect;
+    }
+
+    /**
+     * Set aspect ratio. The aspect type must be set to {@link AspectType#RATIO}
+     * for the value to take effect.
+     *
+     * @param value Aspect ratio
+     */
+    public void setAspect(double value) {
+        this.aspect = value;
     }
 
     /**
@@ -4215,7 +4244,7 @@ public class Axes extends Plot {
             }
             float x = cx;
             // Bottom of the title block: keep a small gap above the axes area
-            float gap = 5.0f * this.dpiScale;
+            float gap = 10.0f * this.dpiScale;
             float titleBottom = this.height - 10.0f * this.dpiScale;
             if (this.positionArea != null) {
                 // positionArea is in canvas (AWT) pixels: convert the axes top
@@ -4466,6 +4495,16 @@ public class Axes extends Plot {
                     drawPolygon2D(gl, (Polygon) geometry, cb);
                 }
                 break;
+            case ARC:
+                drawArc(gl, graphic);
+                break;
+            case CIRCLE:
+            case ELLIPSE:
+                drawEllipse(gl, graphic);
+                break;
+            case RECTANGLE:
+                drawRectangle(gl, graphic);
+                break;
             case TEXT:
                 if (geometry instanceof ChartText3D) {
                     drawText(gl, (ChartText3D) geometry);
@@ -4536,6 +4575,218 @@ public class Axes extends Plot {
             gl.glVertex3f(this.transform.xRender(coordinate.x), this.transform.yRender(coordinate.y), this.transform.zRender(zValue(coordinate.z)));
         }
         gl.glEnd();
+    }
+
+    /**
+     * Draw an arc (pie, chord or open) graphic. The arc is tessellated into
+     * line segments so it can be rendered by the same fixed-function path as
+     * the other 2-D polygon graphics.
+     *
+     * @param gl GL context
+     * @param graphic Arc graphic
+     */
+    private void drawArc(GL2 gl, Graphic graphic) {
+        Geometry geometry = graphic.getGeometry();
+        if (!(geometry instanceof Arc)) {
+            return;
+        }
+        Arc arc = (Arc) geometry;
+        ColorBreak cb = graphic.getLegendBreak();
+        PolygonBreak pb = cb instanceof PolygonBreak ? (PolygonBreak) cb : null;
+        Coordinate center = arc.getCenter();
+        double a = arc.getA();
+        double b = arc.getB();
+        float startAngle = arc.getStartAngle();
+        float sweepAngle = arc.getSweepAngle();
+        if (sweepAngle == 0) {
+            sweepAngle = 360;
+        }
+        int segments = Math.max(2, (int) Math.ceil(Math.abs(sweepAngle) / 2.0));
+        if (segments > 360) {
+            segments = 360;
+        }
+        float rotation = (float) Math.toRadians(arc.getAngle());
+        float cos = (float) Math.cos(rotation);
+        float sin = (float) Math.sin(rotation);
+        List<Coordinate> points = new ArrayList<>();
+        for (int i = 0; i <= segments; i++) {
+            double theta = Math.toRadians(startAngle + (double) sweepAngle * i / segments);
+            double px = a * Math.cos(theta);
+            double py = b * Math.sin(theta);
+            double x = px * cos - py * sin;
+            double y = px * sin + py * cos;
+            points.add(new Coordinate(center.x + x, center.y + y));
+        }
+        int closure = arc.getClosure();
+        float centerZ = zValue(center.z);
+        if (closure != Arc2D.OPEN && (pb == null || pb.isDrawFill())) {
+            Color fillColor = cb != null && cb.getColor() != null ? cb.getColor() : Color.CYAN;
+            float[] rgba = fillColor.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glBegin(GL2.GL_TRIANGLE_FAN);
+            if (closure == Arc2D.PIE) {
+                gl.glVertex3f(this.transform.xRender(center.x), this.transform.yRender(center.y),
+                        this.transform.zRender(centerZ));
+                for (Coordinate p : points) {
+                    gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                            this.transform.zRender(zValue(p.z)));
+                }
+            } else {
+                for (Coordinate p : points) {
+                    gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                            this.transform.zRender(zValue(p.z)));
+                }
+            }
+            gl.glEnd();
+        }
+        if (pb == null || pb.isDrawOutline()) {
+            Color outlineColor = pb != null && pb.getOutlineColor() != null
+                    ? pb.getOutlineColor() : Color.BLACK;
+            float[] rgba = outlineColor.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glLineWidth(Math.max(1.0f, pb != null ? pb.getOutlineSize() : 1.0f) * this.dpiScale);
+            gl.glBegin(GL2.GL_LINE_STRIP);
+            for (Coordinate p : points) {
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                        this.transform.zRender(zValue(p.z)));
+            }
+            if (closure == Arc2D.PIE) {
+                gl.glVertex3f(this.transform.xRender(center.x), this.transform.yRender(center.y),
+                        this.transform.zRender(centerZ));
+                gl.glVertex3f(this.transform.xRender(points.get(0).x),
+                        this.transform.yRender(points.get(0).y),
+                        this.transform.zRender(zValue(points.get(0).z)));
+            } else if (closure == Arc2D.CHORD) {
+                gl.glVertex3f(this.transform.xRender(points.get(0).x),
+                        this.transform.yRender(points.get(0).y),
+                        this.transform.zRender(zValue(points.get(0).z)));
+            }
+            gl.glEnd();
+        }
+    }
+
+    /**
+     * Draw a circle or ellipse graphic.
+     *
+     * @param gl GL context
+     * @param graphic Circle or ellipse graphic
+     */
+    private void drawEllipse(GL2 gl, Graphic graphic) {
+        Geometry geometry = graphic.getGeometry();
+        Coordinate center;
+        double a, b;
+        float rotation = 0;
+        if (geometry instanceof Circle) {
+            Circle circle = (Circle) geometry;
+            center = circle.getCenter();
+            a = circle.getRadius();
+            b = a;
+        } else if (geometry instanceof Ellipse) {
+            Ellipse ellipse = (Ellipse) geometry;
+            center = ellipse.getCenter();
+            a = ellipse.getA();
+            b = ellipse.getB();
+            rotation = (float) Math.toRadians(ellipse.getAngle());
+        } else {
+            return;
+        }
+        ColorBreak cb = graphic.getLegendBreak();
+        PolygonBreak pb = cb instanceof PolygonBreak ? (PolygonBreak) cb : null;
+        int segments = 72;
+        float cos = (float) Math.cos(rotation);
+        float sin = (float) Math.sin(rotation);
+        List<Coordinate> points = new ArrayList<>();
+        for (int i = 0; i <= segments; i++) {
+            double theta = 2.0 * Math.PI * i / segments;
+            double px = a * Math.cos(theta);
+            double py = b * Math.sin(theta);
+            double x = px * cos - py * sin;
+            double y = px * sin + py * cos;
+            points.add(new Coordinate(center.x + x, center.y + y));
+        }
+        float centerZ = zValue(center.z);
+        if (pb == null || pb.isDrawFill()) {
+            Color fillColor = cb != null && cb.getColor() != null ? cb.getColor() : Color.CYAN;
+            float[] rgba = fillColor.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glBegin(GL2.GL_TRIANGLE_FAN);
+            gl.glVertex3f(this.transform.xRender(center.x), this.transform.yRender(center.y),
+                    this.transform.zRender(centerZ));
+            for (Coordinate p : points) {
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                        this.transform.zRender(zValue(p.z)));
+            }
+            gl.glEnd();
+        }
+        if (pb == null || pb.isDrawOutline()) {
+            Color outlineColor = pb != null && pb.getOutlineColor() != null
+                    ? pb.getOutlineColor() : Color.BLACK;
+            float[] rgba = outlineColor.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glLineWidth(Math.max(1.0f, pb != null ? pb.getOutlineSize() : 1.0f) * this.dpiScale);
+            gl.glBegin(GL2.GL_LINE_LOOP);
+            for (Coordinate p : points) {
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                        this.transform.zRender(zValue(p.z)));
+            }
+            gl.glEnd();
+        }
+    }
+
+    /**
+     * Draw a rectangle graphic.
+     *
+     * @param gl GL context
+     * @param graphic Rectangle graphic
+     */
+    private void drawRectangle(GL2 gl, Graphic graphic) {
+        Geometry geometry = graphic.getGeometry();
+        if (!(geometry instanceof org.meteoinfo.geometry.special.Rectangle)) {
+            return;
+        }
+        org.meteoinfo.geometry.special.Rectangle rectangle
+                = (org.meteoinfo.geometry.special.Rectangle) geometry;
+        List<Coordinate> coordinates = rectangle.getCoordinates();
+        if (coordinates == null || coordinates.size() < 4) {
+            return;
+        }
+        ColorBreak cb = graphic.getLegendBreak();
+        PolygonBreak pb = cb instanceof PolygonBreak ? (PolygonBreak) cb : null;
+        double angle = Math.toRadians(rectangle.getAngle());
+        double cos = Math.cos(angle);
+        double sin = Math.sin(angle);
+        Coordinate origin = coordinates.get(0);
+        List<Coordinate> points = new ArrayList<>();
+        for (Coordinate p : coordinates) {
+            double dx = p.x - origin.x;
+            double dy = p.y - origin.y;
+            points.add(new Coordinate(origin.x + dx * cos - dy * sin,
+                    origin.y + dx * sin + dy * cos));
+        }
+        if (pb == null || pb.isDrawFill()) {
+            Color fillColor = cb != null && cb.getColor() != null ? cb.getColor() : Color.CYAN;
+            float[] rgba = fillColor.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glBegin(GL2.GL_TRIANGLE_FAN);
+            for (Coordinate p : points) {
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                        this.transform.zRender(zValue(p.z)));
+            }
+            gl.glEnd();
+        }
+        if (pb == null || pb.isDrawOutline()) {
+            Color outlineColor = pb != null && pb.getOutlineColor() != null
+                    ? pb.getOutlineColor() : Color.BLACK;
+            float[] rgba = outlineColor.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glLineWidth(Math.max(1.0f, pb != null ? pb.getOutlineSize() : 1.0f) * this.dpiScale);
+            gl.glBegin(GL2.GL_LINE_LOOP);
+            for (Coordinate p : points) {
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                        this.transform.zRender(zValue(p.z)));
+            }
+            gl.glEnd();
+        }
     }
 
     private static float zValue(double z) {
@@ -5038,6 +5289,16 @@ public class Axes extends Plot {
                 break;
             case CYLINDER:
                 this.drawCylinder(gl, graphic);
+                break;
+            case ARC:
+                this.drawArc(gl, graphic);
+                break;
+            case CIRCLE:
+            case ELLIPSE:
+                this.drawEllipse(gl, graphic);
+                break;
+            case RECTANGLE:
+                this.drawRectangle(gl, graphic);
                 break;
             case IMAGE:
                 this.drawImage(gl, graphic);
@@ -6351,9 +6612,23 @@ public class Axes extends Plot {
         gl.glColor3f(1f, 1f, 1f);
         gl.glBindTexture(GL2.GL_TEXTURE_2D, idTexture);
 
-        // Texture parameterization
-        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_MIN_FILTER, GL2.GL_NEAREST);
-        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_MAG_FILTER, GL2.GL_LINEAR);
+        // Texture parameterization. The interpolation of the image decides the
+        // texture filter: nearest (the default, no smoothing) keeps the raster
+        // pixels visible, bilinear / bicubic smooth the image when it is
+        // magnified.
+        Object interp = ishape.getInterpolation();
+        boolean smooth = false;
+        if (interp instanceof String) {
+            String s = ((String) interp).toLowerCase();
+            smooth = s.equals("bilinear") || s.equals("linear")
+                    || s.equals("bicubic") || s.equals("cubic");
+        } else {
+            smooth = interp == RenderingHints.VALUE_INTERPOLATION_BILINEAR
+                    || interp == RenderingHints.VALUE_INTERPOLATION_BICUBIC;
+        }
+        int filter = smooth ? GL2.GL_LINEAR : GL2.GL_NEAREST;
+        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_MIN_FILTER, filter);
+        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_MAG_FILTER, filter);
 
         // Draw image
         gl.glBegin(GL2.GL_QUADS);
@@ -7490,6 +7765,30 @@ public class Axes extends Plot {
                     gl.glVertex3f(c0[0], c1[1], 0);
                     gl.glEnd();
                 }
+            } else if (cb.getColor() != null) {
+                //Plain color breaks (image / raster legend schemes) have no
+                //symbol of their own: draw a filled swatch so every level shows
+                //its color in the legend.
+                float[] rgba = cb.getColor().getRGBComponents(null);
+                gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+                float half = Math.max(5.0f * dpi, lineHeight * 0.42f);
+                float[] c0 = this.toWorldPixel(sx0, cy - half);
+                float[] c1 = this.toWorldPixel(sx1, cy + half);
+                gl.glBegin(GL2.GL_QUADS);
+                gl.glVertex3f(c0[0], c0[1], 0);
+                gl.glVertex3f(c1[0], c0[1], 0);
+                gl.glVertex3f(c1[0], c1[1], 0);
+                gl.glVertex3f(c0[0], c1[1], 0);
+                gl.glEnd();
+                //A thin outline keeps neighbouring light colors distinguishable
+                gl.glColor4f(0f, 0f, 0f, 1f);
+                gl.glLineWidth(Math.max(1.0f, 1.0f) * dpi);
+                gl.glBegin(GL2.GL_LINE_LOOP);
+                gl.glVertex3f(c0[0], c0[1], 0);
+                gl.glVertex3f(c1[0], c0[1], 0);
+                gl.glVertex3f(c1[0], c1[1], 0);
+                gl.glVertex3f(c0[0], c1[1], 0);
+                gl.glEnd();
             }
             String cap = cb.getCaption();
             if (cap == null) {
@@ -7651,6 +7950,29 @@ public class Axes extends Plot {
         }
         this.drawScreenTicks(gl, legend, tickEdge, tickPositions, tickPx);
 
+        //Draw logarithmic minor tick lines
+        if (legend.isDrawMinorTick() && normalize instanceof LogNorm) {
+            java.util.List<Float> minorPositions = new java.util.ArrayList<>();
+            for (int i = 0; i < legend.getTickLocations().size() - 1; i++) {
+                double v1 = legend.getTickLocations().get(i);
+                double v2 = legend.getTickLocations().get(i + 1);
+                for (int j = 2; j <= 9; j++) {
+                    double v = v1 * j;
+                    if (v >= v2) {
+                        break;
+                    }
+                    float my = barBottom + minMaxHeight * normalize.apply(v).floatValue();
+                    if (pixRect != null) {
+                        minorPositions.add((float) (pixRect.getY()
+                                + (my - y) / legendHeight * pixRect.getHeight()));
+                    } else {
+                        minorPositions.add(this.toScreen(x + barWidth, my, 0.0f).y);
+                    }
+                }
+            }
+            this.drawScreenTicks(gl, legend, tickEdge, minorPositions, tickPx * 0.6f);
+        }
+
         //Draw label
         ChartText label = legend.getLabel();
         if (label != null) {
@@ -7811,6 +8133,24 @@ public class Axes extends Plot {
             float sx2 = this.toScreen(tx2, y, 0.0f).x;
             gl.glVertex3f(sx2, barScrPt.y, 0.0f);
             gl.glVertex3f(sx2, barScrPt.y - tickPx, 0.0f);
+        }
+        //Draw logarithmic minor tick lines
+        if (legend.isDrawMinorTick() && normalize instanceof LogNorm) {
+            for (int i = 0; i < legend.getTickLocations().size() - 1; i++) {
+                double v1 = legend.getTickLocations().get(i);
+                double v2 = legend.getTickLocations().get(i + 1);
+                for (int j = 2; j <= 9; j++) {
+                    double v = v1 * j;
+                    if (v >= v2) {
+                        break;
+                    }
+                    float tx2 = barStart + (barEnd - barStart)
+                            * normalize.apply(v).floatValue();
+                    float sx2 = this.toScreen(tx2, y, 0.0f).x;
+                    gl.glVertex3f(sx2, barScrPt.y, 0.0f);
+                    gl.glVertex3f(sx2, barScrPt.y - tickPx * 0.6f, 0.0f);
+                }
+            }
         }
         gl.glEnd();
         gl.glEnable(GL.GL_DEPTH_TEST);
@@ -8485,6 +8825,12 @@ public class Axes extends Plot {
                 }
                 float labelH = legend.getLabel() != null
                         ? legend.getLabel().getTrueDimension(g).height : 0;
+                if (tickH <= 0) {
+                    //Auto tick labels are generated while drawing, so they may
+                    //still be empty when the layout is measured. Reserve room
+                    //from the font metrics instead of dropping the label band.
+                    tickH = g.getFontMetrics(legend.getTickLabelFont()).getHeight();
+                }
                 //barH is derived from the position area, which is already in
                 //device pixels - do not apply the DPI scale a second time.
                 colorbarBottom += (int) Math.ceil(barH) + (int) Math.ceil(tickH * dpi)
@@ -8619,12 +8965,19 @@ public class Axes extends Plot {
         //Equal data units: size the plot box to the data aspect ratio so one
         //x unit and one y unit have the same physical length (MATLAB
         //axis equal / xy_equal). The box is centered in the position area.
+        //A numeric aspect (AspectType.RATIO) generalises this: the box keeps
+        //width / height = (x range / y range) / aspect, like matplotlib.
         if (this.is2D() && (this.aspectType == AspectType.EQUAL
-                || this.aspectType == AspectType.XY_EQUAL)) {
+                || this.aspectType == AspectType.XY_EQUAL
+                || this.aspectType == AspectType.RATIO)) {
             double dw = this.drawExtent.getWidth();
             double dh = this.drawExtent.getHeight();
+            double aspect = this.aspectType == AspectType.RATIO ? this.aspect : 1.0;
+            if (aspect <= 0) {
+                aspect = 1.0;
+            }
             if (dw > 0 && dh > 0 && rect.getWidth() > 0 && rect.getHeight() > 0) {
-                double target = dw / dh;
+                double target = dw / dh / aspect;
                 double ratio = rect.getWidth() / rect.getHeight();
                 if (target > ratio) {
                     double h = rect.getWidth() / target;

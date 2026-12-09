@@ -6,7 +6,7 @@ import org.meteoinfo.chart.Figure;
 import org.meteoinfo.chart.MouseMode;
 import org.meteoinfo.chart.graphic.GraphicFactory;
 import org.meteoinfo.chart.graphic.VolumeGraphic;
-import org.meteoinfo.chart.jogl.EarthGLPlot;
+import org.meteoinfo.chart.jogl.EarthAxes;
 import org.meteoinfo.chart.render.jogl.RayCastingType;
 import org.meteoinfo.common.colors.ColorMap;
 import org.meteoinfo.ndarray.Array;
@@ -25,7 +25,7 @@ import java.util.List;
  * Volume plot on the earth surface demo / verification harness.
  * <p>
  * Creates a 3D scalar field defined on a longitude / latitude / altitude grid and draws
- * it as a volume shell above the earth surface of an {@link EarthGLPlot}, using the
+ * it as a volume shell above the earth surface of an {@link EarthAxes}, using the
  * spherical ray casting render (EarthVolumeRender) instead of the axis aligned box
  * casting of a plain 3D volume plot.
  * <p>
@@ -169,7 +169,7 @@ public class EarthVolumeTest {
                 e.minZ, e.maxZ);
     }
 
-    private static void printInfo(EarthGLPlot plot) {
+    private static void printInfo(EarthAxes plot) {
         System.out.println("radius = " + plot.getRadius());
         System.out.println("drawExtent  = " + fmt(plot.getDrawExtent()));
         System.out.println("graphicExtent = " + fmt(plot.getGraphicExtent()));
@@ -242,7 +242,7 @@ public class EarthVolumeTest {
         };
 
         for (Object[] scene : scenes) {
-            EarthGLPlot plot = new EarthGLPlot();
+            EarthAxes plot = new EarthAxes();
             plot.setAngleX(angleX);
             plot.setAngleY(angleY);
             plot.setOrthographic(false);
@@ -297,7 +297,7 @@ public class EarthVolumeTest {
         };
 
         for (Object[] scene : scenes) {
-            EarthGLPlot plot = new EarthGLPlot();
+            EarthAxes plot = new EarthAxes();
             plot.setAngleX((Float) scene[9]);
             plot.setAngleY((Float) scene[10]);
             plot.setOrthographic((Boolean) scene[11]);
@@ -332,7 +332,7 @@ public class EarthVolumeTest {
      */
     private static void renderPerf(int frames) throws Exception {
         GLAutoDrawable drawable = createDrawable(900, 700);
-        EarthGLPlot plot = new EarthGLPlot();
+        EarthAxes plot = new EarthAxes();
         plot.setAngleX(-70.f);
         plot.setAngleY(250.f);
         plot.setOrthographic(false);
@@ -370,7 +370,7 @@ public class EarthVolumeTest {
             return;
         }
         if (args.length > 0 && args[0].equalsIgnoreCase("info")) {
-            EarthGLPlot plot = new EarthGLPlot();
+            EarthAxes plot = new EarthAxes();
             plot.addGraphic(plot.earthSurface(60));
             plot.addGraphic(createVolume());
             printInfo(plot);
@@ -379,7 +379,7 @@ public class EarthVolumeTest {
 
         // Interactive window
         javax.swing.SwingUtilities.invokeLater(() -> {
-            EarthGLPlot plot = new EarthGLPlot();
+            EarthAxes plot = new EarthAxes();
             plot.initAngles();
             plot.addGraphic(plot.earthSurface(60));
             plot.addGraphic(createVolume());

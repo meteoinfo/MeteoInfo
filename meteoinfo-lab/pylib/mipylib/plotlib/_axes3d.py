@@ -1810,6 +1810,8 @@ class Axes3D(Axes2D):
         :param y2: (*array_like*) An N-length array (or scalar) of the y data.
         :param where: (*array_like*) If None, default to fill between everywhere. If not None, it is an 
             N-length boolean array and the fill will only happen over the regions where ``where==True``.
+        :param edgecolor: (*Color*) Color of the polygon edge. Default is black color. Edge line will 
+            not be plotted if ``edgecolor`` is ``None``.
         """
         #Get dataset
         global gca   
@@ -1840,8 +1842,6 @@ class Axes3D(Axes2D):
         #Set plot data styles
         if not 'fill' in kwargs:
             kwargs['fill'] = True
-        if not 'edge' in kwargs:
-            kwargs['edge'] = False
         pb, isunique = plotutil.getlegendbreak('polygon', **kwargs)
         pb.setCaption(label)
         

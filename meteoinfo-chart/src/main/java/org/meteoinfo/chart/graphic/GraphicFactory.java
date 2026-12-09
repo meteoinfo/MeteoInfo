@@ -2132,9 +2132,9 @@ public class GraphicFactory {
             points.add(new Coordinate(x0 + w, y0 + h));
             points.add(new Coordinate(x0, y0 + h));
             points.add(new Coordinate(x0, y0));
-            MultiPolygon pgs = new MultiPolygon();
+            Polygon pgs = new Polygon();
             pgs.setCoordinates(points);
-            return new Graphic(pgs, pgb);
+            return new PolygonGraphic(pgs, pgb);
         }
         Rectangle rect = new Rectangle(pos.get(0).doubleValue(), pos.get(1).doubleValue(),
                 pos.get(2).doubleValue(), pos.get(3).doubleValue());
@@ -3349,48 +3349,77 @@ public class GraphicFactory {
      * @return Image graphic
      */
     public static Graphic createImage(GridArray gdata, LegendScheme ls) {
-        int width, height, breakNum;
+        int width, height;
         width = gdata.getXNum();
         height = gdata.getYNum();
-        breakNum = ls.getBreakNum();
-        double[] breakValue = new double[breakNum];
-        Color[] breakColor = new Color[breakNum];
-        Color undefColor = Color.white;
-        for (int i = 0; i < breakNum; i++) {
-            breakValue[i] = Double.parseDouble(ls.getLegendBreaks().get(i).getEndValue().toString());
-            breakColor[i] = ls.getLegendBreaks().get(i).getColor();
-            if (ls.getLegendBreaks().get(i).isNoData()) {
-                undefColor = ls.getLegendBreaks().get(i).getColor();
-            }
-        }
-        Color defaultColor = breakColor[breakNum - 1];    //Last color
         BufferedImage aImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        double oneValue;
-        Color oneColor;
-        for (int i = 0; i < height; i++) {
-            for (int j = 0; j < width; j++) {
-                oneValue = gdata.getDoubleValue(i, j);
-                if (Double.isNaN(oneValue) || MIMath.doubleEquals(oneValue, gdata.missingValue)) {
-                    oneColor = undefColor;
-                } else {
-                    oneColor = defaultColor;
-                    if (ls.getLegendType() == LegendType.GRADUATED_COLOR) {
-                        for (int k = 0; k < breakNum - 1; k++) {
-                            if (oneValue < breakValue[k]) {
-                                oneColor = breakColor[k];
-                                break;
-                            }
-                        }
+        if (ls.getColorMap() == null) {
+            int breakNum = ls.getBreakNum();
+            double[] breakValue = new double[breakNum];
+            Color[] breakColor = new Color[breakNum];
+            Color undefColor = Color.white;
+            for (int i = 0; i < breakNum; i++) {
+                breakValue[i] = Double.parseDouble(ls.getLegendBreaks().get(i).getEndValue().toString());
+                breakColor[i] = ls.getLegendBreaks().get(i).getColor();
+                if (ls.getLegendBreaks().get(i).isNoData()) {
+                    undefColor = ls.getLegendBreaks().get(i).getColor();
+                }
+            }
+            Color defaultColor = breakColor[breakNum - 1];    //Last color
+            double oneValue;
+            Color oneColor;
+            for (int i = 0; i < height; i++) {
+                for (int j = 0; j < width; j++) {
+                    oneValue = gdata.getDoubleValue(i, j);
+                    if (Double.isNaN(oneValue) || MIMath.doubleEquals(oneValue, gdata.missingValue)) {
+                        oneColor = undefColor;
                     } else {
-                        for (int k = 0; k < breakNum - 1; k++) {
-                            if (oneValue == breakValue[k]) {
-                                oneColor = breakColor[k];
-                                break;
+                        oneColor = defaultColor;
+                        if (ls.getLegendType() == LegendType.GRADUATED_COLOR) {
+                            for (int k = 0; k < breakNum - 1; k++) {
+                                if (oneValue < breakValue[k]) {
+                                    oneColor = breakColor[k];
+                                    break;
+                                }
+                            }
+                        } else {
+                            for (int k = 0; k < breakNum - 1; k++) {
+                                if (oneValue == breakValue[k]) {
+                                    oneColor = breakColor[k];
+                                    break;
+                                }
                             }
                         }
                     }
+                    aImage.setRGB(j, height - i - 1, oneColor.getRGB());
                 }
-                aImage.setRGB(j, height - i - 1, oneColor.getRGB());
+            }
+        } else {
+            ColorMap colorMap = ls.getColorMap();
+            int n = colorMap.getColorCount();
+            Normalize normalize = ls.getNormalize();
+            if (normalize == null) {
+                normalize = new Normalize(ls.getMinValue(), ls.getMaxValue());
+            }
+            double v;
+            Color fillColor = colorMap.getFillColor();
+            Color color;
+            int idx;
+            for (int i = 0; i < height; i++) {
+                for (int j = 0; j < width; j++) {
+                    v = gdata.getDoubleValue(i, j);
+                    if (Double.isNaN(v) || MIMath.doubleEquals(v, gdata.missingValue)) {
+                        color = fillColor;
+                    } else {
+                        idx = (int) (normalize.apply(v).floatValue() * n);
+                        if (idx < 0)
+                            idx = 0;
+                        else if (idx >= n)
+                            idx = n - 1;
+                        color = colorMap.getColor(idx);
+                    }
+                    aImage.setRGB(j, height - i - 1, color.getRGB());
+                }
             }
         }
 
@@ -6444,6 +6473,169 @@ public class GraphicFactory {
     }
 
     /**
+     * A contiguous part of a fill-between region where one curve is entirely
+     * above (or below) the other one. Splitting the region at the curve
+     * intersection points keeps every generated polygon simple, which is
+     * required by the polygon fill tessellators (EarCut).
+     */
+    private static class FillBetweenSegment {
+        int start;
+        int end;
+        boolean crossStart = false;
+        boolean crossEnd = false;
+        double startC;
+        double startV;
+        double endC;
+        double endV;
+    }
+
+    /**
+     * Split a fill-between region into simple polygon parts. The region is
+     * split where the two curves cross each other (v1 - v2 changes sign), so
+     * that the polygon built from the two curves does not intersect itself.
+     *
+     * @param cdata Coordinate data array (x or y)
+     * @param v1data Value data array of the first curve
+     * @param v2data Value data array of the second curve
+     * @return Segment list
+     */
+    private static List<FillBetweenSegment> splitFillBetween(Array cdata, Array v1data, Array v2data) {
+        int len = (int) cdata.getSize();
+        List<FillBetweenSegment> segments = new ArrayList<>();
+        if (len < 2) {
+            return segments;
+        }
+
+        //Sign of (v1 - v2) at every point, zero values inherit the previous sign
+        int[] signs = new int[len];
+        int firstSign = 0;
+        for (int i = 0; i < len; i++) {
+            double d = v1data.getDouble(i) - v2data.getDouble(i);
+            if (d > 0) {
+                firstSign = 1;
+                break;
+            } else if (d < 0) {
+                firstSign = -1;
+                break;
+            }
+        }
+        if (firstSign == 0) {
+            firstSign = 1;
+        }
+        int sign = firstSign;
+        for (int i = 0; i < len; i++) {
+            double d = v1data.getDouble(i) - v2data.getDouble(i);
+            if (d > 0) {
+                sign = 1;
+            } else if (d < 0) {
+                sign = -1;
+            }
+            signs[i] = sign;
+        }
+
+        int i = 0;
+        while (i < len) {
+            FillBetweenSegment segment = new FillBetweenSegment();
+            segment.start = i;
+            int end = i;
+            while (end + 1 < len && signs[end + 1] == signs[segment.start]) {
+                end++;
+            }
+            segment.end = end;
+            if (segment.start > 0) {
+                segment.crossStart = true;
+                double c0 = cdata.getDouble(segment.start - 1);
+                double c1 = cdata.getDouble(segment.start);
+                double p0 = v1data.getDouble(segment.start - 1);
+                double p1 = v1data.getDouble(segment.start);
+                double d0 = p0 - v2data.getDouble(segment.start - 1);
+                double d1 = p1 - v2data.getDouble(segment.start);
+                double t = d0 == d1 ? 0.5 : d0 / (d0 - d1);
+                segment.startC = c0 + t * (c1 - c0);
+                segment.startV = p0 + t * (p1 - p0);
+            }
+            if (segment.end < len - 1) {
+                segment.crossEnd = true;
+                double c0 = cdata.getDouble(segment.end);
+                double c1 = cdata.getDouble(segment.end + 1);
+                double p0 = v1data.getDouble(segment.end);
+                double p1 = v1data.getDouble(segment.end + 1);
+                double d0 = p0 - v2data.getDouble(segment.end);
+                double d1 = p1 - v2data.getDouble(segment.end + 1);
+                double t = d0 == d1 ? 0.5 : d0 / (d0 - d1);
+                segment.endC = c0 + t * (c1 - c0);
+                segment.endV = p0 + t * (p1 - p0);
+            }
+            segments.add(segment);
+            i = end + 1;
+        }
+
+        return segments;
+    }
+
+    /**
+     * Add fill-between graphics to a graphic collection. Every curve crossing
+     * produces a separate simple polygon, so the filled region follows the
+     * curves instead of a self-intersecting outline.
+     *
+     * @param gc Graphic collection
+     * @param pb Polygon break
+     * @param cdata Coordinate data array (x or y)
+     * @param v1data Value data array of the first curve
+     * @param v2data Value data array of the second curve
+     * @param mode Coordinate mode: 2d, x, y, z or swap (x/y exchanged)
+     * @param offset Offset value for 3D coordinates
+     */
+    private static void addFillBetweenGraphics(GraphicCollection gc, PolygonBreak pb,
+            Array cdata, Array v1data, Array v2data, String mode, double offset) {
+        for (FillBetweenSegment segment : splitFillBetween(cdata, v1data, v2data)) {
+            List<Coordinate> points = new ArrayList<>();
+            if (segment.crossStart) {
+                addFillPoint(points, fillBetweenCoordinate(segment.startC, segment.startV, mode, offset));
+            }
+            for (int i = segment.start; i <= segment.end; i++) {
+                addFillPoint(points, fillBetweenCoordinate(cdata.getDouble(i), v1data.getDouble(i), mode, offset));
+            }
+            if (segment.crossEnd) {
+                addFillPoint(points, fillBetweenCoordinate(segment.endC, segment.endV, mode, offset));
+            }
+            for (int i = segment.end; i >= segment.start; i--) {
+                addFillPoint(points, fillBetweenCoordinate(cdata.getDouble(i), v2data.getDouble(i), mode, offset));
+            }
+            if (points.size() >= 3) {
+                MultiPolygon pgs = new MultiPolygon();
+                pgs.setCoordinates(points);
+                gc.add(new Graphic(pgs, pb));
+            }
+        }
+    }
+
+    private static Coordinate fillBetweenCoordinate(double c, double v, String mode, double offset) {
+        switch (mode) {
+            case "x":
+                return new Coordinate(offset, c, v);
+            case "y":
+                return new Coordinate(c, offset, v);
+            case "z":
+                return new Coordinate(c, v, offset);
+            case "swap":
+                return new Coordinate(v, c);
+            default:
+                return new Coordinate(c, v);
+        }
+    }
+
+    private static void addFillPoint(List<Coordinate> points, Coordinate point) {
+        if (!points.isEmpty()) {
+            Coordinate last = points.get(points.size() - 1);
+            if (last.x == point.x && last.y == point.y && last.z == point.z) {
+                return;
+            }
+        }
+        points.add(point);
+    }
+
+    /**
      * Create fill between polygons
      *
      * @param xdata X data array
@@ -6481,17 +6673,7 @@ public class GraphicFactory {
             }
         }
         if (where == null) {
-            MultiPolygon pgs = new MultiPolygon();
-            List<Coordinate> points = new ArrayList<>();
-            for (int i = 0; i < len; i++) {
-                points.add(new Coordinate(xdata.getDouble(i), y1data.getDouble(i)));
-            }
-            for (int i = len - 1; i >= 0; i--) {
-                points.add(new Coordinate(xdata.getDouble(i), y2data.getDouble(i)));
-            }
-            pgs.setCoordinates(points);
-            Graphic graphic = new Graphic(pgs, pb);
-            gc.add(graphic);
+            addFillBetweenGraphics(gc, pb, xdata, y1data, y2data, "2d", 0);
         } else {
             where = where.copyIfView();
             List<Coordinate> points1 = new ArrayList<>();
@@ -6615,17 +6797,7 @@ public class GraphicFactory {
             }
         }
         if (where == null) {
-            MultiPolygon pgs = new MultiPolygon();
-            List<Coordinate> points = new ArrayList<>();
-            for (int i = 0; i < len; i++) {
-                points.add(new Coordinate(x1data.getDouble(i), ydata.getDouble(i)));
-            }
-            for (int i = len - 1; i >= 0; i--) {
-                points.add(new Coordinate(x2data.getDouble(i), ydata.getDouble(i)));
-            }
-            pgs.setCoordinates(points);
-            Graphic graphic = new Graphic(pgs, pb);
-            gc.add(graphic);
+            addFillBetweenGraphics(gc, pb, ydata, x1data, x2data, "swap", 0);
         } else {
             where = where.copyIfView();
             List<Coordinate> points1 = new ArrayList<>();
@@ -6753,37 +6925,7 @@ public class GraphicFactory {
             }
         }
         if (where == null) {
-            MultiPolygon pgs = new MultiPolygon();
-            List<Coordinate> points = new ArrayList<>();
-            switch (zdir) {
-                case "x":
-                    for (int i = 0; i < len; i++) {
-                        points.add(new Coordinate(offset, xdata.getDouble(i), y1data.getDouble(i)));
-                    }
-                    for (int i = len - 1; i >= 0; i--) {
-                        points.add(new Coordinate(offset, xdata.getDouble(i), y2data.getDouble(i)));
-                    }
-                    break;
-                case "y":
-                    for (int i = 0; i < len; i++) {
-                        points.add(new Coordinate(xdata.getDouble(i), offset, y1data.getDouble(i)));
-                    }
-                    for (int i = len - 1; i >= 0; i--) {
-                        points.add(new Coordinate(xdata.getDouble(i), offset, y2data.getDouble(i)));
-                    }
-                    break;
-                case "z":
-                    for (int i = 0; i < len; i++) {
-                        points.add(new Coordinate(xdata.getDouble(i), y1data.getDouble(i), offset));
-                    }
-                    for (int i = len - 1; i >= 0; i--) {
-                        points.add(new Coordinate(xdata.getDouble(i), y2data.getDouble(i), offset));
-                    }
-                    break;
-            }
-            pgs.setCoordinates(points);
-            Graphic graphic = new Graphic(pgs, pb);
-            gc.add(graphic);
+            addFillBetweenGraphics(gc, pb, xdata, y1data, y2data, zdir, offset);
         } else {
             if (!where.getIndexPrivate().isFastIterator())
                 where = where.copy();

@@ -7,7 +7,7 @@ import com.jogamp.opengl.GLProfile;
 import org.meteoinfo.chart.graphic.Graphic;
 import org.meteoinfo.chart.graphic.PointGraphic;
 import org.meteoinfo.chart.graphic.PointGraphicCollection;
-import org.meteoinfo.chart.jogl.EarthGLPlot;
+import org.meteoinfo.chart.jogl.EarthAxes;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.Point;
@@ -37,7 +37,7 @@ public class EarthScatterRenderTest {
             throw new IllegalStateException("Cannot create " + dir);
         }
 
-        final EarthGLPlot plot = new EarthGLPlot();
+        final EarthAxes plot = new EarthAxes();
         plot.setBackground(Color.WHITE);
         plot.setForeground(Color.BLACK);
         plot.setDrawBoundingBox(false);

@@ -3,7 +3,10 @@ package org.meteoinfo.chart.render.jogl;
 import com.jogamp.common.nio.Buffers;
 import com.jogamp.opengl.GL;
 import com.jogamp.opengl.GL2;
+import com.jogamp.opengl.GLContext;
 import com.jogamp.opengl.util.GLBuffers;
+import com.jogamp.opengl.util.texture.Texture;
+import com.jogamp.opengl.util.texture.awt.AWTTextureIO;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.maplibre.earcut4j.Earcut;
@@ -19,11 +22,21 @@ import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.Point;
 import org.meteoinfo.math.Matrix4f;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -69,6 +82,12 @@ public class PointRender extends JOGLGraphicRender {
     private boolean markerDirty = true;
     private boolean dpiScaleDirty = false;
     private Extent clipExtent;
+
+    // Textured markers: image files and character glyphs.
+    private boolean hasSpecialMarkers;
+    private final Map<String, Texture> imageTextures = new HashMap<>();
+    private final Map<String, Texture> characterTextures = new HashMap<>();
+    private GLContext textureContext;
 
     /**
      * Constructor
@@ -388,7 +407,7 @@ public class PointRender extends JOGLGraphicRender {
             markerDirty = false;
         }
 
-        if (markerFillVertexCount == 0 && markerLineVertexCount == 0) {
+        if (markerFillVertexCount == 0 && markerLineVertexCount == 0 && !this.hasSpecialMarkers) {
             return;
         }
 
@@ -445,6 +464,11 @@ public class PointRender extends JOGLGraphicRender {
         gl.glDisableClientState(GL2.GL_VERTEX_ARRAY);
 
         gl.glBindBuffer(GL.GL_ARRAY_BUFFER, 0);
+
+        if (this.hasSpecialMarkers) {
+            this.drawTexturedMarkers();
+        }
+
         gl.glPopMatrix();
         gl.glMatrixMode(GL2.GL_PROJECTION);
         gl.glPopMatrix();
@@ -488,6 +512,7 @@ public class PointRender extends JOGLGraphicRender {
             gs.add(((Graphic) this.graphics).getGraphicN(i));
         }
         this.pointNum = gs.size();
+        this.hasSpecialMarkers = false;
         Extent cullExtent = this.clipExtent;
         if (cullExtent == null && this.transform != null) {
             cullExtent = this.transform.getExtent();
@@ -505,6 +530,10 @@ public class PointRender extends JOGLGraphicRender {
                 continue;
             }
             PointBreak pb = (PointBreak) graphic.getLegendBreak();
+            if (pb.getMarkerType() != MarkerType.SIMPLE) {
+                this.hasSpecialMarkers = true;
+                continue;
+            }
             MarkerShape marker = getMarkerShape(pb.getStyle());
 
             double xValue = coordinate.x;
@@ -677,6 +706,256 @@ public class PointRender extends JOGLGraphicRender {
         gl.glBufferData(GL.GL_ARRAY_BUFFER, (long) vertexBuffer.capacity() * Float.BYTES,
                 vertexBuffer, GL.GL_DYNAMIC_DRAW);
         gl.glBindBuffer(GL.GL_ARRAY_BUFFER, 0);
+    }
+
+    /**
+     * Draw image and character markers as textured billboards. Textures are
+     * generated with Java2D and mapped onto screen aligned quads in normalized
+     * device coordinates, so the markers keep a constant pixel size like the
+     * simple point symbols.
+     */
+    private void drawTexturedMarkers() {
+        if (this.graphics == null) {
+            return;
+        }
+        this.ensureTextureContext();
+        int vpWidth = this.viewport[2] > 0 ? this.viewport[2] : 1;
+        int vpHeight = this.viewport[3] > 0 ? this.viewport[3] : 1;
+        Extent cullExtent = this.clipExtent;
+        if (cullExtent == null && this.transform != null) {
+            cullExtent = this.transform.getExtent();
+        }
+
+        gl.glPushAttrib(GL2.GL_ENABLE_BIT | GL2.GL_TEXTURE_BIT | GL2.GL_CURRENT_BIT);
+        gl.glDisable(GL2.GL_LIGHTING);
+        gl.glDisable(GL.GL_CULL_FACE);
+        gl.glEnable(GL.GL_BLEND);
+        gl.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA);
+        gl.glActiveTexture(GL.GL_TEXTURE0);
+        gl.glEnable(GL2.GL_TEXTURE_2D);
+        gl.glTexEnvi(GL2.GL_TEXTURE_ENV, GL2.GL_TEXTURE_ENV_MODE, GL2.GL_MODULATE);
+        gl.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+        for (int i = 0; i < ((Graphic) this.graphics).getNumGraphics(); i++) {
+            Graphic graphic = ((Graphic) this.graphics).getGraphicN(i);
+            if (!(graphic.getGeometry() instanceof Point)
+                    || !(graphic.getLegendBreak() instanceof PointBreak)) {
+                continue;
+            }
+            PointBreak pb = (PointBreak) graphic.getLegendBreak();
+            MarkerType markerType = pb.getMarkerType();
+            if (markerType == MarkerType.SIMPLE) {
+                continue;
+            }
+            Coordinate coordinate = ((Point) graphic.getGeometry()).getCoordinate();
+            if (coordinate == null || Double.isNaN(coordinate.x) || Double.isNaN(coordinate.y)) {
+                continue;
+            }
+            double xValue = coordinate.x;
+            double yValue = coordinate.y;
+            double zValue = Double.isNaN(coordinate.z) ? 0.0 : coordinate.z;
+            if (cullExtent != null && (xValue < cullExtent.minX || xValue > cullExtent.maxX
+                    || yValue < cullExtent.minY || yValue > cullExtent.maxY
+                    || zValue < cullExtent.minZ || zValue > cullExtent.maxZ)) {
+                continue;
+            }
+            float[] ndc = this.toNDC(xValue, yValue, zValue);
+            if (ndc == null) {
+                continue;
+            }
+            float size = pb.getSize() * this.dpiScale;
+            if (!(size > 0) || Float.isNaN(size) || Float.isInfinite(size)) {
+                continue;
+            }
+
+            Texture texture;
+            float markerWidth;
+            float markerHeight;
+            if (markerType == MarkerType.IMAGE) {
+                texture = this.getImageTexture(pb.getImagePath());
+                if (texture == null) {
+                    continue;
+                }
+                markerWidth = size;
+                markerHeight = size * texture.getHeight() / texture.getWidth();
+            } else {
+                texture = this.getCharacterTexture(pb);
+                if (texture == null) {
+                    continue;
+                }
+                markerWidth = texture.getWidth();
+                markerHeight = texture.getHeight();
+            }
+            this.drawTexturedQuad(texture, ndc[0], ndc[1], ndc[2], markerWidth, markerHeight,
+                    pb.getAngle(), vpWidth, vpHeight);
+        }
+
+        gl.glBindTexture(GL2.GL_TEXTURE_2D, 0);
+        gl.glDisable(GL2.GL_TEXTURE_2D);
+        gl.glPopAttrib();
+    }
+
+    /**
+     * Transform a data coordinate to normalized device coordinates.
+     *
+     * @param x X value
+     * @param y Y value
+     * @param z Z value
+     * @return NDC coordinate or null if the point is not visible
+     */
+    private float[] toNDC(double x, double y, double z) {
+        Vector3f ndc = this.transform == null
+                ? new Vector3f((float) x, (float) y, (float) z)
+                : this.transform.transform((float) x, (float) y, (float) z);
+        Vector4f clip = new Vector4f(ndc.x, ndc.y, ndc.z, 1.0f);
+        this.modelViewMatrixR.transform(clip);
+        this.projectionMatrix.transform(clip);
+        if (!(clip.w > 1.0e-6f)) {
+            return null;
+        }
+        float ndcX = clip.x / clip.w;
+        float ndcY = clip.y / clip.w;
+        float ndcZ = clip.z / clip.w;
+        if (Float.isNaN(ndcX) || Float.isNaN(ndcY) || Float.isNaN(ndcZ)
+                || ndcZ < -1.0f || ndcZ > 1.0f) {
+            return null;
+        }
+        return new float[]{ndcX, ndcY, ndcZ};
+    }
+
+    /**
+     * Draw one textured quad centered at a NDC position.
+     *
+     * @param texture Marker texture
+     * @param ndcX NDC center X
+     * @param ndcY NDC center Y
+     * @param ndcZ NDC center Z
+     * @param markerWidth Marker width in pixels
+     * @param markerHeight Marker height in pixels
+     * @param angle Rotation angle in degrees
+     * @param vpWidth Viewport width
+     * @param vpHeight Viewport height
+     */
+    private void drawTexturedQuad(Texture texture, float ndcX, float ndcY, float ndcZ,
+            float markerWidth, float markerHeight, float angle, int vpWidth, int vpHeight) {
+        int textureID = texture.getTextureObject(gl);
+        gl.glBindTexture(GL2.GL_TEXTURE_2D, textureID);
+        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_MIN_FILTER, GL2.GL_LINEAR);
+        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_MAG_FILTER, GL2.GL_LINEAR);
+        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE);
+        gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE);
+
+        // Positive angles are clockwise on screen, consistent with the simple
+        // point symbol rendering.
+        float radians = (float) Math.toRadians(-angle);
+        float cos = (float) Math.cos(radians);
+        float sin = (float) Math.sin(radians);
+        float halfWidth = markerWidth / 2.0f;
+        float halfHeight = markerHeight / 2.0f;
+
+        gl.glBegin(GL2.GL_QUADS);
+        gl.glTexCoord2f(0.0f, 1.0f);
+        addTexturedVertex(ndcX, ndcY, ndcZ, -halfWidth, -halfHeight, cos, sin, vpWidth, vpHeight);
+        gl.glTexCoord2f(1.0f, 1.0f);
+        addTexturedVertex(ndcX, ndcY, ndcZ, halfWidth, -halfHeight, cos, sin, vpWidth, vpHeight);
+        gl.glTexCoord2f(1.0f, 0.0f);
+        addTexturedVertex(ndcX, ndcY, ndcZ, halfWidth, halfHeight, cos, sin, vpWidth, vpHeight);
+        gl.glTexCoord2f(0.0f, 0.0f);
+        addTexturedVertex(ndcX, ndcY, ndcZ, -halfWidth, halfHeight, cos, sin, vpWidth, vpHeight);
+        gl.glEnd();
+    }
+
+    private void addTexturedVertex(float ndcX, float ndcY, float ndcZ, float pixelX, float pixelY,
+            float cos, float sin, int vpWidth, int vpHeight) {
+        float x = pixelX * cos - pixelY * sin;
+        float y = pixelX * sin + pixelY * cos;
+        gl.glVertex3f(ndcX + x * 2.0f / vpWidth, ndcY + y * 2.0f / vpHeight, ndcZ);
+    }
+
+    /**
+     * Get the texture of an image marker, creating it if necessary.
+     *
+     * @param imagePath Image file path
+     * @return Texture or null if the image cannot be loaded
+     */
+    private Texture getImageTexture(String imagePath) {
+        if (imagePath == null || imagePath.isEmpty()) {
+            return null;
+        }
+        Texture texture = this.imageTextures.get(imagePath);
+        if (texture != null) {
+            return texture;
+        }
+        try {
+            File file = new File(imagePath);
+            if (!file.exists()) {
+                file = new File(new File("Image"), file.getName());
+            }
+            if (!file.exists()) {
+                return null;
+            }
+            BufferedImage image = ImageIO.read(file);
+            if (image == null) {
+                return null;
+            }
+            texture = AWTTextureIO.newTexture(gl.getGLProfile(), image, true);
+            this.imageTextures.put(imagePath, texture);
+            return texture;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Get the texture of a character marker, rasterizing the glyph with the
+     * point color. Textures are cached by font, character, size and color.
+     *
+     * @param pb Point break
+     * @return Texture
+     */
+    private Texture getCharacterTexture(PointBreak pb) {
+        int fontSize = Math.max(1, Math.round(pb.getSize() * this.dpiScale));
+        Color color = pb.getColor() == null ? Color.BLACK : pb.getColor();
+        String key = pb.getFontName() + "|" + pb.getCharIndex() + "|" + fontSize + "|"
+                + color.getRGB();
+        Texture texture = this.characterTextures.get(key);
+        if (texture != null) {
+            return texture;
+        }
+        String text = String.valueOf((char) pb.getCharIndex());
+        Font font = new Font(pb.getFontName(), Font.PLAIN, fontSize);
+        BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D pg = probe.createGraphics();
+        pg.setFont(font);
+        FontMetrics fm = pg.getFontMetrics();
+        int width = Math.max(1, fm.stringWidth(text));
+        int height = Math.max(1, fm.getAscent() + fm.getDescent());
+        pg.dispose();
+
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = image.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setFont(font);
+        g.setColor(color);
+        g.drawString(text, 0, fm.getAscent());
+        g.dispose();
+
+        texture = AWTTextureIO.newTexture(gl.getGLProfile(), image, true);
+        this.characterTextures.put(key, texture);
+        return texture;
+    }
+
+    /**
+     * Clear the texture caches when the OpenGL context changes.
+     */
+    private void ensureTextureContext() {
+        GLContext context = this.gl.getContext();
+        if (context != this.textureContext) {
+            this.textureContext = context;
+            this.imageTextures.clear();
+            this.characterTextures.clear();
+        }
     }
 
     /**

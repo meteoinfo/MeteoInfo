@@ -15,6 +15,15 @@ public class LogNorm extends Normalize {
 
     /**
      * Constructor
+     */
+    public LogNorm() {
+        super();
+        this.min = 0;
+        this.max = 0;
+    }
+
+    /**
+     * Constructor
      * @param minValue Minimum value
      * @param maxValue Maximum value
      */
@@ -34,6 +43,34 @@ public class LogNorm extends Normalize {
         this.clip = clip;
         this.min = Math.log10(minValue);
         this.max = Math.log10(maxValue);
+    }
+
+    @Override
+    public void setMinValue(double value) {
+        super.setMinValue(value);
+        this.min = Math.log10(value);
+    }
+
+    @Override
+    public void setMaxValue(double value) {
+        super.setMaxValue(value);
+        this.max = Math.log10(value);
+    }
+
+    @Override
+    public void autoScale(Array a) {
+        super.autoScale(a);
+        this.min = Math.log10(this.minValue);
+        this.max = Math.log10(this.maxValue);
+    }
+
+    @Override
+    public void autoScaleNull(Array a) {
+        super.autoScaleNull(a);
+        if (this.minValue != null)
+            this.min = Math.log10(this.minValue);
+        if (this.maxValue != null)
+            this.max = Math.log10(this.maxValue);
     }
 
     @Override

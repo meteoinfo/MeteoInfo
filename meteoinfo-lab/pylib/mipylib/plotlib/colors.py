@@ -33,25 +33,48 @@ class Normalize(object):
         -----
         Returns 0 if ``vmin == vmax``.
         """
-        self._norm = JNormalize(vmin, vmax, clip)
+        self._norm = JNormalize()
+        if not vmin is None:
+            self._norm.setMinValue(vmin)
+        if not vmax is None:
+            self._norm.setMaxValue(vmax)
+        self._norm.setClip(clip)
+
+    def autoscale_None(self, value):
+        """
+        Autoscale the minimum and maximum values which are still None using
+        the given data.
+
+        Parameters
+        ----------
+        value : array-like
+            Data array.
+        """
+        if isinstance(value, (list, tuple)):
+            value = np.array(value)
+        self._norm.autoScaleNull(value._array)
 
     @property
     def vmin(self):
-        return self._norm.getMinValue()
+        try:
+            return self._norm.getMinValue()
+        except:
+            return None
 
     @vmin.setter
     def vmin(self, value):
-        if value != self._norm.getMinValue():
-            self._norm.setMinValue(value)
+        self._norm.setMinValue(value)
 
     @property
     def vmax(self):
-        return self._norm.getMaxValue()
+        try:
+            return self._norm.getMaxValue()
+        except:
+            return None
 
     @vmax.setter
     def vmax(self, value):
-        if value != self._norm.getMaxValue():
-            self._norm.setMaxValue(value)
+        self._norm.setMaxValue(value)
 
     @property
     def clip(self):
@@ -59,8 +82,7 @@ class Normalize(object):
 
     @clip.setter
     def clip(self, value):
-        if value != self._norm.getClip():
-            self._norm.setClip(value)
+        self._norm.setClip(value)
 
     def __call__(self, value, clip=None):
         """
@@ -122,7 +144,12 @@ class LogNorm(Normalize):
         -----
         Returns 0 if ``vmin == vmax``.
         """
-        self._norm = JLogNorm(vmin, vmax, clip)
+        self._norm = JLogNorm()
+        if not vmin is None:
+            self._norm.setMinValue(vmin)
+        if not vmax is None:
+            self._norm.setMaxValue(vmax)
+        self._norm.setClip(clip)
 
 class BoundaryNorm(Normalize):
     """

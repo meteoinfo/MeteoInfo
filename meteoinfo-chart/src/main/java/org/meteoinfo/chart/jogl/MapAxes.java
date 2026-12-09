@@ -20,13 +20,13 @@ import org.meteoinfo.projection.ProjectionInfo;
 import java.awt.geom.Rectangle2D;
 import java.util.List;
 
-public class MapGLPlot extends Axes {
+public class MapAxes extends Axes {
     private ProjectionInfo projInfo;
 
     /**
      * Constructor
      */
-    public MapGLPlot() {
+    public MapAxes() {
         this(ProjectionInfo.LONG_LAT);
     }
 
@@ -34,7 +34,7 @@ public class MapGLPlot extends Axes {
      * Constructor
      * @param projInfo Projection info
      */
-    public MapGLPlot(ProjectionInfo projInfo) {
+    public MapAxes(ProjectionInfo projInfo) {
         super();
         //A projected map must keep its shape: no stretch-to-fill by default.
         this.stretchToFill = false;

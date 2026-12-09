@@ -1,30 +1,32 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <MeteoInfo File="milconfig.xml" Type="configurefile">
-  <Path OpenPath="D:\Working\MIScript\Jython\mis\plot_types\error">
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart\figure"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart\legend"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart\axes"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart\text"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\animation"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\arrow"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\annotate"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\bar"/>
+  <Path OpenPath="D:\Working\MIScript\Jython\mis\plot_types\patch">
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart\subplot"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\contour"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\boxplot"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\error"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\fill_between"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\funny"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\gridshow"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\hist"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\pcolor"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\plot"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\scatter"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\imshow"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\patch"/>
   </Path>
   <File>
     <OpenedFiles>
       <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\contour\contour_3.py"/>
-      <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\error\errorbar_4.py"/>
+      <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\hist\hist_bins.py"/>
+      <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\patch\rectangle.py"/>
     </OpenedFiles>
     <RecentFiles>
       <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\contour\contour_3.py"/>
-      <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\error\errorbar_4.py"/>
+      <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\hist\hist_bins.py"/>
+      <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\patch\rectangle.py"/>
     </RecentFiles>
   </File>
   <Font>
@@ -32,5 +34,5 @@
   </Font>
   <LookFeel DockWindowDecorated="true" LafDecorated="true" Name="FlatDarkLaf"/>
   <Figure DoubleBuffering="true"/>
-  <Startup MainFormLocation="-6,-6" MainFormSize="1292,764"/>
+  <Startup MainFormLocation="0,0" MainFormSize="1279,751"/>
 </MeteoInfo>

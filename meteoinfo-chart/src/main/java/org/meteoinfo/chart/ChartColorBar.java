@@ -754,14 +754,25 @@ public class ChartColorBar extends ChartLegend {
                 float minorTickLen = tickLen - 2;
                 double v1 = this.tickLocations.get(i);
                 double v2 = this.tickLocations.get(i + 1);
-                double step = (v2 - v1) / this.minorTickNum;
                 double v;
                 g.setColor(this.tickColor);
-                for (int j = 1; j < this.minorTickNum; j++) {
-                    v = v1 + step * j;
-                    sP.X = x_shift + minMaxWidth * normalize.apply(v).floatValue();
-                    sP.Y = aP.Y;
-                    this.drawTickLine(g, sP, minorTickLen, true, 0);
+                if (normalize instanceof LogNorm) {
+                    for (int j = 2; j <= 9; j++) {
+                        v = v1 * j;
+                        if (v >= v2)
+                            break;
+                        sP.X = x_shift + minMaxWidth * normalize.apply(v).floatValue();
+                        sP.Y = aP.Y;
+                        this.drawTickLine(g, sP, minorTickLen, true, 0);
+                    }
+                } else {
+                    double step = (v2 - v1) / this.minorTickNum;
+                    for (int j = 1; j < this.minorTickNum; j++) {
+                        v = v1 + step * j;
+                        sP.X = x_shift + minMaxWidth * normalize.apply(v).floatValue();
+                        sP.Y = aP.Y;
+                        this.drawTickLine(g, sP, minorTickLen, true, 0);
+                    }
                 }
             }
         }
@@ -1351,14 +1362,25 @@ public class ChartColorBar extends ChartLegend {
                 float minorTickLen = tickLen - 2;
                 double v1 = this.tickLocations.get(i);
                 double v2 = this.tickLocations.get(i + 1);
-                double step = (v2 - v1) / this.minorTickNum;
                 double v;
                 g.setColor(this.tickColor);
-                for (int j = 1; j < this.minorTickNum; j++) {
-                    v = v1 + step * j;
-                    sP.X = aP.X;
-                    sP.Y = this.legendHeight - y_shift - minMaxHeight * normalize.apply(v).floatValue();
-                    this.drawTickLine(g, sP, minorTickLen, false, 0);
+                if (normalize instanceof LogNorm) {
+                    for (int j = 2; j <= 9; j++) {
+                        v = v1 * j;
+                        if (v >= v2)
+                            break;
+                        sP.X = aP.X;
+                        sP.Y = this.legendHeight - y_shift - minMaxHeight * normalize.apply(v).floatValue();
+                        this.drawTickLine(g, sP, minorTickLen, false, 0);
+                    }
+                } else {
+                    double step = (v2 - v1) / this.minorTickNum;
+                    for (int j = 1; j < this.minorTickNum; j++) {
+                        v = v1 + step * j;
+                        sP.X = aP.X;
+                        sP.Y = this.legendHeight - y_shift - minMaxHeight * normalize.apply(v).floatValue();
+                        this.drawTickLine(g, sP, minorTickLen, false, 0);
+                    }
                 }
             }
         }

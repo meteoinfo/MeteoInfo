@@ -1832,12 +1832,20 @@ class Axes2D(object):
         """
         Make a scatter plot of x vs y, where x and y are sequence like objects of the same lengths.
         
-        :param x: (*array_like*) Input x data.
+        :param x: (*array_like*) Input x data. It can also be a 2-D data array with
+            dimension values as x and y coordinates.
         :param y: (*array_like*) Input y data.
+        :param z: (*array_like*) Optional. Z value data used to color the points and
+            to label them. It can also be a 2-D data array with x and y as 1-D
+            coordinate arrays.
         :param s: (*int*) Size of points.
         :param c: (*Color or array*) Color of the points. Or z values.
         :param alpha: (*int*) The alpha blending value, between 0 (transparent) and 1 (opaque).
-        :param marker: (*string*) Marker of the points.
+        :param marker: (*string*) Marker of the points. Use ``'image'`` to draw an
+            image file or ``'font'`` to draw a character of a font.
+        :param imagepath: (*string*) Image file path. Only valid when *marker* is ``'image'``.
+        :param fontname: (*string*) Font name. Only valid when *marker* is ``'font'``.
+        :param charindex: (*int*) Character index. Only valid when *marker* is ``'font'``.
         :param label: (*string*) Label of the point series.
         :param levels: (*array_like*) Optional. A list of floating point numbers indicating the level
             points to draw, in increasing order.
@@ -1845,13 +1853,26 @@ class Axes2D(object):
         :returns: Points legend break.
         """
         n = len(args)
+        zdata = None
         if n == 1:
             a = args[0]
             y = a.dimvalue(0)
             x = a.dimvalue(1)
+            if a.ndim == 2:
+                x, y = np.meshgrid(x, y)
+            zdata = a
         else:
             x = np.asarray(args[0])
             y = np.asarray(args[1])
+            if n > 2 and not args[2] is None:
+                zdata = np.asarray(args[2])
+                if zdata.ndim == 2 and x.ndim == 1 and y.ndim == 1:
+                    x, y = np.meshgrid(x, y)
+
+        if x.size != y.size:
+            raise ValueError('x and y must be the same size!')
+        if not zdata is None and zdata.size != x.size:
+            raise ValueError('Sizes of x, y and data are not the same!')
 
         s = kwargs.pop('s', None)
         if s is None:
@@ -1859,6 +1880,8 @@ class Axes2D(object):
         else:
             kwargs.pop('size', None)
         c = kwargs.pop('c', None)
+        if c is None and not zdata is None:
+            c = zdata
 
         # Add data series
         label = kwargs.pop('label', 'S_0')
@@ -1876,7 +1899,7 @@ class Axes2D(object):
             if x.size == c.size:
                 is_value = True
         elif isinstance(c, (list, tuple)):
-            if len(x) == len(c) and isinstance(c[0], (int, long, float)):
+            if x.size == len(c) and isinstance(c[0], (int, long, float)):
                 is_value = True
 
         if is_value:
@@ -1884,17 +1907,33 @@ class Axes2D(object):
             if ls is None:
                 if isinstance(c, (list, tuple)):
                     c = np.array(c)
-                levels = kwargs.pop('levs', None)
-                if levels is None:
-                    levels = kwargs.pop('levels', None)
-                if levels is None:
-                    cnum = kwargs.pop('cnum', None)
-                    if cnum is None:
-                        ls = plotutil.getlegendscheme([], c.min(), c.max(), **kwargs)
-                    else:
-                        ls = plotutil.getlegendscheme([cnum], c.min(), c.max(), **kwargs)
+                # One legend break for each point if colors, sizes or markers
+                # are specified for all points
+                isunique = False
+                colors = kwargs.get('colors', None)
+                if isinstance(colors, (list, tuple)) and len(colors) == x.size:
+                    isunique = True
+                if isinstance(s, (list, tuple, NDArray)) and len(s) == x.size:
+                    isunique = True
+                marker = kwargs.get('marker', None)
+                if isinstance(marker, (list, tuple, NDArray)) and len(marker) == x.size:
+                    isunique = True
+                if isunique:
+                    ls = LegendManage.createUniqValueLegendScheme(x.size, GeometryType.POINT)
                 else:
-                    ls = plotutil.getlegendscheme([levels], c.min(), c.max(), **kwargs)
+                    levels = kwargs.pop('levs', None)
+                    if levels is None:
+                        levels = kwargs.pop('levels', None)
+                    if levels is None and n > 3:
+                        levels = args[3]
+                    if levels is None:
+                        cnum = kwargs.pop('cnum', None)
+                        if cnum is None:
+                            ls = plotutil.getlegendscheme([], c.min(), c.max(), **kwargs)
+                        else:
+                            ls = plotutil.getlegendscheme([cnum], c.min(), c.max(), **kwargs)
+                    else:
+                        ls = plotutil.getlegendscheme([levels], c.min(), c.max(), **kwargs)
                 ls = plotutil.setlegendscheme_point(ls, **kwargs)
                 if isinstance(s, int):
                     for lb in ls.getLegendBreaks():
@@ -2851,10 +2890,22 @@ class Axes2D(object):
             color args (string, float, rgb, etc.), different levels will be plotted in different colors in
             the order specified.
         :param interpolation: (*string*) Interpolation option [None | bilinear | bicubic].
+        :param norm: (*Normalize*) Normalize instance used to scale the data values to the
+            ``[0, 1]`` interval before mapping them to colors. If given, *vmin* and *vmax*
+            can not be used. Default is ``None``.
+        :param vmin: (*float*) Minimum data value. Used to create a ``Normalize`` instance
+            when *norm* is ``None``.
+        :param vmax: (*float*) Maximum data value. Used to create a ``Normalize`` instance
+            when *norm* is ``None``.
         
         :returns: (*Image graphic*) Image graphic created from array data.
         """
         n = len(args)
+        norm = kwargs.pop('norm', None)
+        vmin = kwargs.pop('vmin', None)
+        vmax = kwargs.pop('vmax', None)
+        if norm is not None and (vmin is not None or vmax is not None):
+            raise ValueError('Passing a Normalize instance simultaneously with vmin/vmax is not supported.')
         cmap = plotutil.getcolormap(**kwargs)
         fill_value = kwargs.pop('fill_value', -9999.0)
         xaxistype = None
@@ -2901,8 +2952,10 @@ class Axes2D(object):
         else:
             ls = kwargs.pop('symbolspec', None)
             if ls is None:
-                vmin = kwargs.pop('vmin', X.min())
-                vmax = kwargs.pop('vmax', X.max())
+                if vmin is None:
+                    vmin = float(X.min())
+                if vmax is None:
+                    vmax = float(X.max())
                 if len(args) > 0:
                     level_arg = args[0]
                     if isinstance(level_arg, int):
@@ -2912,13 +2965,20 @@ class Axes2D(object):
                         if isinstance(level_arg, NDArray):
                             level_arg = level_arg.aslist()
                         ls = LegendManage.createImageLegend(X._array, level_arg, cmap)
+                    ls = ls.convertTo(GeometryType.IMAGE)
+                    plotutil.setlegendscheme(ls, **kwargs)
                 else:
                     ls = plotutil.getlegendscheme(args, vmin, vmax, **kwargs)
-                    norm = kwargs.pop('norm', colors.Normalize(vmin, vmax))
-                    ls.setNormalize(norm._norm)
-                    ls.setColorMap(cmap)
-                ls = ls.convertTo(GeometryType.IMAGE)
-                plotutil.setlegendscheme(ls, **kwargs)
+                    ls = ls.convertTo(GeometryType.IMAGE)
+                    plotutil.setlegendscheme(ls, **kwargs)
+                    if norm is None:
+                        norm = colors.Normalize(vmin, vmax)
+                    if not isinstance(norm, colors.BoundaryNorm):
+                        jnorm = norm._norm if isinstance(norm, colors.Normalize) else norm
+                        if not jnorm.isScaled():
+                            jnorm.autoScaleNull(X._array)
+                        ls.setColorMap(cmap)
+                        ls.setNormalize(jnorm)
             igraphic = GraphicFactory.createImage(X._array, xdata._array, ydata._array, ls, extent)
 
         interpolation = kwargs.pop('interpolation', None)

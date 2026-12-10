@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <MeteoInfo File="milconfig.xml" Type="configurefile">
-  <Path OpenPath="D:\Working\MIScript\Jython\mis\plot_types\patch">
+  <Path OpenPath="D:\Working\MIScript\Jython\mis\plot_types\pcolor">
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart\subplot"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\contour"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\boxplot"/>
@@ -9,24 +9,24 @@
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\funny"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\gridshow"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\hist"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\pcolor"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\plot"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\scatter"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\imshow"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\patch"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\pcolor"/>
   </Path>
   <File>
     <OpenedFiles>
       <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\contour\contour_3.py"/>
       <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\hist\hist_bins.py"/>
-      <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\patch\rectangle.py"/>
+      <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\pcolor\pcolor_1.py"/>
     </OpenedFiles>
     <RecentFiles>
       <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\contour\contour_3.py"/>
       <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\hist\hist_bins.py"/>
-      <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\patch\rectangle.py"/>
+      <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\pcolor\pcolor_1.py"/>
     </RecentFiles>
   </File>
   <Font>

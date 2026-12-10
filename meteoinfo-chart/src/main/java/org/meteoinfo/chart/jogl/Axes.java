@@ -1784,6 +1784,7 @@ public class Axes extends Plot {
             return;
         }
         gl.glDepthFunc(GL.GL_ALWAYS);
+        boolean textClip = this.beginTextClip(gl);
         for (ChartText text : this.texts) {
             if (text == null || text.getTexts() == null || text.getTexts().isEmpty()) {
                 continue;
@@ -1799,6 +1800,9 @@ public class Axes extends Plot {
             
             this.drawString(gl, text, vx, vy, 0.0f, text.getXAlign(), text.getYAlign(),
                     text.getAngle(), (float) text.getXShift(), (float) text.getYShift());
+        }
+        if (textClip) {
+            gl.glDisable(GL.GL_SCISSOR_TEST);
         }
         gl.glDepthFunc(GL2.GL_LEQUAL);
     }
@@ -4507,7 +4511,11 @@ public class Axes extends Plot {
                 break;
             case TEXT:
                 if (geometry instanceof ChartText3D) {
+                    boolean textClip = this.beginTextClip(gl);
                     drawText(gl, (ChartText3D) geometry);
+                    if (textClip) {
+                        gl.glDisable(GL.GL_SCISSOR_TEST);
+                    }
                 }
                 break;
             default:
@@ -5242,7 +5250,11 @@ public class Axes extends Plot {
             case TEXT:
                 if (this.clipPlane)
                     this.disableClipPlane(gl);
+                boolean textClip = this.beginTextClip(gl);
                 this.drawText(gl, (ChartText3D) shape);
+                if (textClip) {
+                    gl.glDisable(GL.GL_SCISSOR_TEST);
+                }
                 if (this.clipPlane)
                     this.enableClipPlane(gl);
                 break;
@@ -5307,6 +5319,28 @@ public class Axes extends Plot {
                 this.drawTexture(gl, graphic);
                 break;
         }
+    }
+
+    /**
+     * Begin clipping data-space text to the axes plot area. Text placed
+     * outside the current x/y limits must not spill into the margins.
+     *
+     * @param gl GL context
+     * @return True when scissor clipping was enabled by this call
+     */
+    private boolean beginTextClip(GL2 gl) {
+        if (!this.is2D() || this.positionArea == null || this.canvasHeight <= 0
+                || this.positionArea.getWidth() <= 1 || this.positionArea.getHeight() <= 1
+                || gl.glIsEnabled(GL.GL_SCISSOR_TEST)) {
+            return false;
+        }
+        gl.glEnable(GL.GL_SCISSOR_TEST);
+        gl.glScissor((int) Math.round(this.positionArea.getX()),
+                (int) Math.round(this.canvasHeight - this.positionArea.getY()
+                        - this.positionArea.getHeight()),
+                (int) Math.round(this.positionArea.getWidth()),
+                (int) Math.round(this.positionArea.getHeight()));
+        return true;
     }
 
     /**

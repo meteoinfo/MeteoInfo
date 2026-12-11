@@ -23,7 +23,7 @@ import mipylib.migl as migl
 import mipylib.miutil as miutil
 from mipylib.numeric.core import NDArray
 import plotutil
-from ._axes import Axes, MapAxes, EarthAxes
+from ._axes import Axes, MapAxes, EarthAxes, PolarAxes
 from ._axes3d import Axes3D
 from ._axes2d import PolarAxes2D
 from ._figure2d import Figure2D
@@ -47,7 +47,7 @@ __all__ = [
     'imshowm', 'invert_xaxis', 'invert_yaxis', 'isosurface', 'legend', 'left_title', 'lighting', 'loglog',
     'makecolors', 'makelegend','makemarkers',
     'makesymbolspec', 'masklayer', 'material', 'mesh', 'meshc', 'minorticks_on', 'minorticks_off', 'model', 'particles', 'pcolor', 'pcolorm',
-    'pie', 'plot', 'plot3', 'plotm', 'quiver', 'quiver3', 'quiverkey', 'quiverm', 'readlegend',
+    'pie', 'plot', 'plot3', 'plotm', 'polaraxes', 'quiver', 'quiver3', 'quiverkey', 'quiverm', 'readlegend',
     'right_title', 'refresh', 'savefig', 'savefig_jpeg', 'scatter', 'scatter3', 'scatterm', 'semilogx',
     'semilogy', 'show', 'slice3', 'stationmodel', 'stem', 'stem3', 'step', 'streamplot', 'streamplot3',
     'streamplotm', 'streamslice', 'stretch_to_fill', 'subplot', 'subplots', 'suptitle', 'supxlabel', 'supylabel', 'surf',
@@ -559,10 +559,20 @@ def pie(x, explode=None, labels=None, colors=None, autopct=None, pctdistance=0.6
     if g_figure is None:
         figure()
 
+    #A new figure has no current axes; do not draw into an axes of another figure.
+    if not g_axes is None and getattr(g_axes, 'figure', None) is not g_figure:
+        g_axes = None
+
     if g_axes is None:
-        g_axes = axes()
+        #A pie chart needs pie aware axes so the label texts can be rendered.
+        if isinstance(g_figure, Figure2D):
+            g_axes = axes2d()
+        else:
+            g_axes = polaraxes()
     else:
-        if g_axes.ndim == 3:
+        if isinstance(g_figure, Figure) and not isinstance(g_axes, PolarAxes):
+            g_axes = polaraxes()
+        elif g_axes.ndim == 3:
             g_axes = axes()
 
     r = g_axes.pie(x, explode, labels, colors, autopct, pctdistance, shadow,
@@ -618,11 +628,13 @@ def windrose(wd, ws, nwdbins=16, wsbins=None, degree=True, colors=None, cmap='ma
              alpha=0.7, rmax=None, rtickloc=None, rticks=None, rlabelpos=60, xticks=None, **kwargs):
     bottom = kwargs.pop('bottom', None)
     global g_axes
+    if not g_axes is None and getattr(g_axes, 'figure', None) is not g_figure:
+        g_axes = None
     if g_axes is None:
-        g_axes = axes(polar=True, bottom=bottom)
+        g_axes = polaraxes(bottom=bottom)
     else:
-        if not isinstance(g_axes, PolarAxes):
-            g_axes = axes(polar=True, bottom=bottom)
+        if not isinstance(g_axes, (PolarAxes, PolarAxes2D)):
+            g_axes = polaraxes(bottom=bottom)
 
     bars = g_axes.windrose(wd, ws, nwdbins, wsbins, degree, colors, cmap, alpha,
                            rmax, rtickloc, rticks, rlabelpos, xticks, **kwargs)
@@ -838,6 +850,7 @@ def axes(*args, **kwargs):
     :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
         height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
     :param outerposition: (*list*) Optional, axes size and location, including labels and margin.
+    :param polar: (*boolean*) Optional, create a polar axes or not. Default is ``False`` .
     :param aspect: (*string*) ['equal' | 'auto'] or a number. If a number the ratio of x-unit/y-unit in screen-space.
         Default is 'auto'.
     :param bgcolor: (*Color*) Optional, axes background color.
@@ -853,6 +866,8 @@ def axes(*args, **kwargs):
     :returns: The axes.
     """
     #return axes2d(*args, **kwargs)
+    if kwargs.pop('polar', False):
+        return polaraxes(*args, **kwargs)
     return axes3d(*args, **kwargs)
 
 
@@ -933,6 +948,7 @@ def axes3d(*args, **kwargs):
         recalculate its aspect while the camera rotates (MATLAB
         stretch-to-fill), or keep a fixed aspect like MATLAB ``axis vis3d``.
         Default is ``True``.
+    :param polar: (*bool*) Create a polar axes instead of a 3D axes. Default is ``False``.
     :param aspect: (*str*) ['equal' | 'xy_equal' | None]. Default is ``None``.
     :param bgcolor: (*color*) Background color. Default is white.
     :param fgcolor: (*color*) Foreground color. Default is black.
@@ -942,6 +958,9 @@ def axes3d(*args, **kwargs):
     
     :returns: The axes.
     """
+    if kwargs.pop('polar', False):
+        return polaraxes(*args, **kwargs)
+
     opengl = kwargs.pop('opengl', True)
     if opengl:
         projection = kwargs.get('projection', None)
@@ -965,12 +984,69 @@ def axes3d(*args, **kwargs):
 def axes3dgl(*args, **kwargs):
     """
     Add a 3d axes with JOGL to the figure.
-    
+
+    :param polar: (*bool*) Create a polar axes instead of a 3D axes. Default is ``False``.
+
     :returns: The axes.
     """
+    if kwargs.pop('polar', False):
+        return polaraxes(*args, **kwargs)
+
     global g_axes
 
     ax = Axes(*args, **kwargs)
+    g_axes = ax
+
+    if g_figure is None:
+        figkwargs = dict(kwargs)
+        figkwargs.pop('bgcolor', None)
+        figkwargs.pop('facecolor', None)
+        figure(**figkwargs)
+    g_figure.add_axes(ax)
+
+    draw_if_interactive()
+    return ax
+
+
+def polaraxes(*args, **kwargs):
+    """
+    Add a polar axes with JOGL to the figure.
+
+    The axes uses a circular polar coordinate system: graphics are given as
+    (angle, radius) coordinates with the angle in radians. Pie charts created
+    with :func:`pie` are drawn as clean pie charts, and polar data plots show
+    the circular frame, angular labels and the radial grid.
+
+    :param position: (*list*) Optional, axes position specified by *position=* [left, bottom,
+        width, height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.71, 0.815].
+    :param bottom: (*float*) Inner radius of the polar coordinate system, for example the
+        calm wind circle of a wind rose. Default is 0.
+    :param rmax: (*float*) Maximum radius of the polar coordinate system.
+    :param rtickloc: (*list of float*) Radial tick locations.
+    :param rticks: (*list of string*) Radial tick labels.
+    :param rlabelpos: (*float*) Angle in degree of the radial tick labels. Default is 22.5.
+    :param rtickformat: (*string*) Radial tick format, ``''`` (number) or ``'%'`` (percentage).
+    :param xtickloc: (*list of float*) Angular tick locations in degree.
+    :param xticks: (*list of string*) Angular tick labels.
+    :param grid: (*bool*) Draw the polar grid or not. Default is ``True``.
+    :param polar_mode: (*bool*) Force the polar decorations on (``True``) or off (``False``).
+        Default is ``None`` with automatic detection.
+    :param bgcolor: (*color*) Axes background color.
+    :param edgecolor: (*color*) Axes edge color.
+
+    :returns: The polar axes.
+    """
+    global g_axes
+
+    opengl = kwargs.pop('opengl', True)
+    #A two dimensional figure uses the CPU rendered polar axes.
+    if not opengl or isinstance(g_figure, Figure2D):
+        if g_figure is None:
+            figure(opengl=False)
+        kwargs['polar'] = True
+        return axes2d(*args, **kwargs)
+
+    ax = PolarAxes(*args, **kwargs)
     g_axes = ax
 
     if g_figure is None:

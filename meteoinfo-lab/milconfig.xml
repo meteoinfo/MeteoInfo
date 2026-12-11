@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <MeteoInfo File="milconfig.xml" Type="configurefile">
-  <Path OpenPath="D:\Working\MIScript\Jython\mis\plot_types\pcolor">
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\chart\subplot"/>
+  <Path OpenPath="D:\Working\MIScript\Jython\mis\plot_types\polar">
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\contour"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\boxplot"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\error"/>
@@ -14,19 +13,20 @@
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\scatter"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\imshow"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\patch"/>
-    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types"/>
     <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\pcolor"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types"/>
+    <RecentFolder Folder="D:\Working\MIScript\Jython\mis\plot_types\polar"/>
   </Path>
   <File>
     <OpenedFiles>
       <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\contour\contour_3.py"/>
       <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\hist\hist_bins.py"/>
-      <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\pcolor\pcolor_1.py"/>
+      <OpenedFile File="D:\Working\MIScript\Jython\mis\plot_types\polar\polar_bar.py"/>
     </OpenedFiles>
     <RecentFiles>
       <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\contour\contour_3.py"/>
       <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\hist\hist_bins.py"/>
-      <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\pcolor\pcolor_1.py"/>
+      <RecentFile File="D:\Working\MIScript\Jython\mis\plot_types\polar\polar_bar.py"/>
     </RecentFiles>
   </File>
   <Font>
@@ -34,5 +34,5 @@
   </Font>
   <LookFeel DockWindowDecorated="true" LafDecorated="true" Name="FlatDarkLaf"/>
   <Figure DoubleBuffering="true"/>
-  <Startup MainFormLocation="0,0" MainFormSize="1279,751"/>
+  <Startup MainFormLocation="-6,-6" MainFormSize="1292,764"/>
 </MeteoInfo>

@@ -7670,11 +7670,9 @@ public class Axes extends Plot {
         float h = lineHeight * breaks.size() + 8.0f * dpi
                 + (titleStr == null ? 0 : titleH + titleSpace);
         Rectangle2D parea = this.positionArea;
-        // xshift/yshift offset the legend in pixels (positive y = up)
-        float px = (float) parea.getX() + 8.0f * dpi
-                + legend.getXShift() * dpi;
-        float py = (float) parea.getY() + 8.0f * dpi
-                - legend.getYShift() * dpi;
+        //Base position for the upper left corner of the legend
+        float px = (float) parea.getX() + 8.0f * dpi;
+        float py = (float) parea.getY() + 8.0f * dpi;
         LegendPosition pos = legend.getPosition();
         if (pos == LegendPosition.UPPER_RIGHT) {
             px = (float) (parea.getX() + parea.getWidth()) - w - 8.0f * dpi;
@@ -7692,6 +7690,11 @@ public class Axes extends Plot {
                 px = (float) (parea.getX() + parea.getWidth()) - w - 8.0f * dpi;
             }
         }
+        //Apply the explicit pixel shift after the position was resolved, so
+        //xshift/yshift work for every legend location (not only upper left).
+        //Positive yshift moves the legend up.
+        px += legend.getXShift() * dpi;
+        py -= legend.getYShift() * dpi;
 
         gl.glDepthFunc(GL.GL_ALWAYS);
         float[] p0 = this.toWorldPixel(px, py);

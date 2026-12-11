@@ -12,7 +12,7 @@ import plotutil
 from ._axes2d import Axes2D, PolarAxes2D
 from ._mapaxes import MapAxes2D
 from ._axes3d import Axes3D
-from ._axes import Axes, MapAxes, EarthAxes
+from ._axes import Axes, MapAxes, EarthAxes, PolarAxes
 from _figure2d import _FigureBase
 
 from java.awt import Font, GraphicsEnvironment
@@ -623,6 +623,8 @@ class Figure(JFigure, _FigureBase):
         chart.setRowNum(nrows)
         chart.setColumnNum(ncols)
         polar = kwargs.pop('polar', False)
+        if polar:
+            kwargs['polar'] = True
         isnew = True
         if isnew:
             ax = self.new_axes(**kwargs)

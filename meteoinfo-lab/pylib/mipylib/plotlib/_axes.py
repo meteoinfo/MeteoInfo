@@ -14,7 +14,8 @@ from org.meteoinfo.geo.io import GraphicUtil
 from org.meteoinfo.geometry import GeometryType, Extent
 from org.meteoinfo.chart.graphic import Graphic, GraphicCollection, ModelGraphic
 from org.meteoinfo.chart.jogl import Axes as JAxes, GLForm, JOGLUtil
-from org.meteoinfo.chart.jogl import MapAxes as JMapAxes, EarthAxes as JEarthAxes
+from org.meteoinfo.chart.jogl import MapAxes as JMapAxes, EarthAxes as JEarthAxes, \
+    PieAxes as JPolarAxes
 from org.meteoinfo.math.interpolate import InterpolationMethod
 from org.meteoinfo.image import ImageUtil
 from org.meteoinfo.chart.transform import GeoTransform
@@ -65,7 +66,7 @@ from .graphic import Line, Artist, Polygon, PointCollection, LineCollection, Pol
 from ..numeric.spatial import transform
 from ._axes2d import Axes2D, PolarAxes2D
 from ._axes3d import Axes3D
-__all__ = ['Axes', 'MapAxes', 'EarthAxes']
+__all__ = ['Axes', 'MapAxes', 'EarthAxes', 'PolarAxes']
 
 
 
@@ -7480,5 +7481,485 @@ class EarthAxes(Axes):
         else:
             print('The limits parameter must be a list with 6 elements: xmin, xmax, ymin, ymax, zmin, zmax!')
             return None
+
+class PolarAxes(Axes):
+    """
+    Polar axes with OpenGL support.
+
+    The axes is backed by the Java ``org.meteoinfo.chart.jogl.PieAxes`` class.
+    Graphics added with the plotting methods are interpreted as (angle, radius)
+    coordinates, where the angle is in radians - the same convention used by
+    ``PolarAxes2D`` and the Java ``PolarPlot``. Pie charts added with
+    :meth:`pie` are drawn as a clean pie chart without polar frame or ticks,
+    while polar data plots show the circular frame, the angular labels and the
+    radial grid.
+
+    :param bottom: (*float*) Inner radius of the polar coordinate system, for
+        example the calm wind circle of a wind rose. Default is 0.
+    :param rmax: (*float*) Maximum radius of the polar coordinate system.
+    :param rtickloc: (*list*) Radial tick locations.
+    :param rticks: (*list of string*) Radial tick labels.
+    :param rlabelpos: (*float*) Angle in degree of the radial tick labels.
+        Default is 22.5.
+    :param rtickformat: (*string*) Radial tick format, ``''`` (number) or ``'%'``
+        (percentage).
+    :param xtickloc: (*list*) Angular tick locations in degree.
+    :param xticks: (*list of string*) Angular tick labels.
+    :param grid: (*bool*) Draw the polar grid or not. Default is ``True``.
+    :param polar_mode: (*bool*) Force the polar decorations on (``True``) or off
+        (``False``). Default is ``None`` with automatic detection.
+    """
+
+    def __init__(self, *args, **kwargs):
+        bottom = kwargs.pop('bottom', None)
+        rmax = kwargs.pop('rmax', None)
+        rtickloc = kwargs.pop('rtickloc', None)
+        rticks = kwargs.pop('rticks', None)
+        rlabelpos = kwargs.pop('rlabelpos', None)
+        rtickformat = kwargs.pop('rtickformat', None)
+        xtickloc = kwargs.pop('xtickloc', None)
+        xticks = kwargs.pop('xticks', None)
+        grid = kwargs.pop('grid', True)
+        polar_mode = kwargs.pop('polar_mode', None)
+
+        super(PolarAxes, self).__init__(*args, **kwargs)
+
+        #The inner radius has to be set before the maximum radius because the
+        #maximum radius is measured from the center, bottom included.
+        if bottom is not None:
+            self._axes.setBottom(float(bottom))
+        if polar_mode is not None:
+            self._axes.setPolarMode(bool(polar_mode))
+        if rmax is not None:
+            self.set_rmax(rmax)
+        if rtickloc is not None:
+            self.set_rtick_locations(rtickloc)
+        if rticks is not None:
+            self.set_rticks(rticks)
+        if rlabelpos is not None:
+            self.set_rlabel_position(rlabelpos)
+        if rtickformat is not None:
+            self.set_rtick_format(rtickformat)
+        if xtickloc is not None:
+            self.set_xtick_locations(xtickloc)
+        if xticks is not None:
+            self.set_xticks(xticks)
+        if grid is not None:
+            gridline = self._axes.getGridLine()
+            gridline.setDrawXLine(bool(grid))
+            gridline.setDrawYLine(bool(grid))
+
+    def _set_plot(self, plot):
+        """
+        Set plot.
+
+        :param plot: (*PieAxes*) Java polar/pie axes.
+        """
+        if plot is None:
+            self._axes = JPolarAxes()
+        else:
+            self._axes = plot
+
+    @property
+    def axestype(self):
+        return 'polar'
+
+    @property
+    def ndim(self):
+        """
+        Dimension number property
+        """
+        return 2
+
+    def get_xticks(self):
+        """
+        Get angular tick locations.
+
+        :returns: Angular tick locations in degree.
+        """
+        locs = self._axes.getXTickLocations()
+        return [] if locs is None else list(locs)
+
+    def set_xticks(self, ticks):
+        """
+        Set angular ticks.
+
+        A numeric sequence sets the angular tick locations in degree, while a
+        sequence of strings sets the angular tick labels.
+
+        :param ticks: (*list*) Tick locations or labels.
+        """
+        if isinstance(ticks, (NDArray, DimArray)):
+            ticks = ticks.aslist()
+        if ticks is None or len(ticks) == 0:
+            return
+
+        if isinstance(ticks[0], (int, long, float)):
+            self.set_xtick_locations(ticks)
+        else:
+            self._axes.setXTickLabels(ticks)
+        self.stale = True
+
+    def set_xticklabels(self, labels, **kwargs):
+        """
+        Set angular tick labels.
+
+        :param labels: (*list of string*) Tick labels.
+        :param fontname: (*string*) Font name.
+        :param fontsize: (*int*) Font size.
+        :param bold: (*boolean*) Bold font or not.
+        :param color: (*color*) Tick label color.
+        """
+        if labels is not None:
+            if isinstance(labels, (NDArray, DimArray)):
+                labels = labels.aslist()
+            self._axes.setXTickLabels(labels)
+        self._set_tick_style('x', **kwargs)
+        self.stale = True
+
+    def get_xticklabels(self):
+        """
+        Get angular tick labels.
+        """
+        labels = self._axes.getXTickLabels()
+        return [] if labels is None else list(labels)
+
+    def set_xtick_locations(self, loc):
+        """
+        Set angular tick locations.
+
+        :param loc: (*list of float*) Tick locations in degree.
+        """
+        if isinstance(loc, (DimArray, NDArray)):
+            loc = loc.aslist()
+        self._axes.setXTickLocations(loc)
+        self.stale = True
+
+    def set_xtick_font(self, name=None, size=None, style=None):
+        """
+        Set angular tick font.
+
+        :param name: (*string*) Font name.
+        :param size: (*int*) Font size.
+        :param style: (*string*) Font style.
+        """
+        font = self._axes.getXTickFont()
+        if name is None:
+            name = font.getName()
+        if size is None:
+            size = font.getSize()
+        if style is None:
+            style = font.getStyle()
+        else:
+            style = _get_font_style(style)
+        self._axes.setXTickFont(Font(name, style, size))
+        self.stale = True
+
+    def set_xtick_color(self, color):
+        """
+        Set angular tick label color.
+
+        :param color: (*color*) The color.
+        """
+        self._axes.setXTickColor(plotutil.getcolor(color))
+        self.stale = True
+
+    def get_yticks(self):
+        """
+        Get radial tick locations.
+        """
+        locs = self._axes.getYTickLocations()
+        return [] if locs is None else list(locs)
+
+    def set_yticks(self, ticks):
+        """
+        Set radial ticks.
+
+        A numeric sequence sets the radial tick locations, while a sequence of
+        strings sets the radial tick labels.
+
+        :param ticks: (*list*) Tick locations or labels.
+        """
+        if isinstance(ticks, (NDArray, DimArray)):
+            ticks = ticks.aslist()
+        if ticks is None or len(ticks) == 0:
+            return
+
+        if isinstance(ticks[0], (int, long, float)):
+            self.set_rtick_locations(ticks)
+        else:
+            self._axes.setYTickLabels(ticks)
+        self.stale = True
+
+    def set_yticklabels(self, labels, **kwargs):
+        """
+        Set radial tick labels.
+
+        :param labels: (*list of string*) Tick labels.
+        :param fontname: (*string*) Font name.
+        :param fontsize: (*int*) Font size.
+        :param bold: (*boolean*) Bold font or not.
+        :param color: (*color*) Tick label color.
+        """
+        if labels is not None:
+            if isinstance(labels, (NDArray, DimArray)):
+                labels = labels.aslist()
+            self._axes.setYTickLabels(labels)
+        self._set_tick_style('y', **kwargs)
+        self.stale = True
+
+    def get_yticklabels(self):
+        """
+        Get radial tick labels.
+        """
+        labels = self._axes.getYTickLabels()
+        return [] if labels is None else list(labels)
+
+    def set_rmax(self, rmax):
+        """
+        Set the radial maximum circle.
+
+        :param rmax: (*float*) Radial maximum value.
+        """
+        if isinstance(rmax, (NDArray, DimArray)):
+            rmax = rmax.aslist()
+            if isinstance(rmax, (list, tuple)):
+                rmax = rmax[0]
+        self._axes.setRadius(float(rmax))
+        self.stale = True
+
+    def get_rmax(self):
+        """
+        Get the radial maximum circle.
+
+        :returns: Radial maximum value.
+        """
+        return self._axes.getRadius() - self._axes.getBottom()
+
+    def set_rtick_locations(self, loc):
+        """
+        Set radial tick locations.
+
+        :param loc: (*list of float*) Tick locations.
+        """
+        if isinstance(loc, (DimArray, NDArray)):
+            loc = loc.aslist()
+        self._axes.setYTickLocations(loc)
+        self.stale = True
+
+    def set_rticks(self, ticks):
+        """
+        Set radial tick labels.
+
+        :param ticks: (*list of string*) Tick labels.
+        """
+        if isinstance(ticks, (DimArray, NDArray)):
+            ticks = ticks.aslist()
+        self._axes.setYTickLabels(ticks)
+        self.stale = True
+
+    def set_rlabel_position(self, pos):
+        """
+        Set the angle position of the radial labels.
+
+        :param pos: (*float*) Angular position in degree.
+        """
+        if isinstance(pos, (DimArray, NDArray)):
+            pos = pos.aslist()
+            if isinstance(pos, (list, tuple)):
+                pos = pos[0]
+        self._axes.setYTickLabelPos(float(pos))
+        self.stale = True
+
+    def set_rtick_format(self, fmt=''):
+        """
+        Set radial tick format.
+
+        :param fmt: (*string*) Tick format, ``''`` (number) or ``'%'``
+            (percentage).
+        """
+        self._axes.setYTickFormat(fmt)
+        self.stale = True
+
+    def set_rtick_font(self, name=None, size=None, style=None):
+        """
+        Set radial tick font.
+
+        :param name: (*string*) Font name.
+        :param size: (*int*) Font size.
+        :param style: (*string*) Font style.
+        """
+        font = self._axes.getYTickFont()
+        if name is None:
+            name = font.getName()
+        if size is None:
+            size = font.getSize()
+        if style is None:
+            style = font.getStyle()
+        else:
+            style = _get_font_style(style)
+        self._axes.setYTickFont(Font(name, style, size))
+        self.stale = True
+
+    def set_rtick_color(self, color):
+        """
+        Set radial tick label color.
+
+        :param color: (*color*) The color.
+        """
+        self._axes.setYTickColor(plotutil.getcolor(color))
+        self.stale = True
+
+    def _set_tick_style(self, axis, **kwargs):
+        """
+        Set the font and color of an angular or radial tick label.
+        """
+        if axis == 'x':
+            font = self._axes.getXTickFont()
+        else:
+            font = self._axes.getYTickFont()
+        fontname = kwargs.pop('fontname', font.getName())
+        fontsize = kwargs.pop('fontsize', font.getSize())
+        bold = kwargs.pop('bold', font.isBold())
+        if bold:
+            font = Font(fontname, Font.BOLD, fontsize)
+        else:
+            font = Font(fontname, Font.PLAIN, fontsize)
+        color = kwargs.pop('color', None)
+        if axis == 'x':
+            self._axes.setXTickFont(font)
+            if color is not None:
+                self._axes.setXTickColor(plotutil.getcolor(color))
+        else:
+            self._axes.setYTickFont(font)
+            if color is not None:
+                self._axes.setYTickColor(plotutil.getcolor(color))
+
+    def pie(self, *args, **kwargs):
+        """
+        Plot a pie chart. The polar decorations are switched to the automatic
+        mode so the pie chart is drawn without the polar frame and ticks.
+
+        :returns: (*tuple*) Pie graphics.
+        """
+        self._axes.setAutoPolarMode()
+        return super(PolarAxes, self).pie(*args, **kwargs)
+
+    def windrose(self, wd, ws, nwdbins=16, wsbins=None, degree=True, colors=None,
+                 cmap='matlab_jet', alpha=0.7, rmax=None, rtickloc=None,
+                 rticks=None, rlabelpos=60, xticks=None, **kwargs):
+        """
+        Plot a windrose chart.
+
+        :param wd: (*array_like*) Wind direction.
+        :param ws: (*array_like*) Wind speed.
+        :param nwdbins: (*int*) Number of wind direction bins [4 | 8 | 16].
+        :param wsbins: (*array_like*) Wind speed bins.
+        :param degree: (*boolean*) The unit of wind direction is degree or radians.
+        :param colors: (*color list*) The colors.
+        :param cmap: (*string*) Color map.
+        :param alpha: (*float*) Color alpha (0 - 1).
+        :param rmax: (*float*) Radial maximum value.
+        :param rtickloc: (*list of float*) Radial tick locations.
+        :param rticks: (*list of string*) Radial ticks.
+        :param rlabelpos: (*float*) Radial label position in degree.
+        :param xticks: (*list of string*) X ticks.
+
+        :returns: Windrose bars.
+        """
+        if not nwdbins in [4, 8, 16]:
+            print('nwdbins must be 4, 8 or 16!')
+            raise ValueError(nwdbins)
+
+        if isinstance(wd, list):
+            wd = np.array(wd)
+        if isinstance(ws, list):
+            ws = np.array(ws)
+
+        wdbins = np.linspace(0.0, 2 * np.pi, nwdbins + 1)
+        if wsbins is None:
+            wsbins = np.arange(0., ws.max(), 2.).tolist()
+            wsbins.append(100)
+            wsbins = np.array(wsbins)
+
+        dwdbins = np.degrees(wdbins)
+        dwdbins = dwdbins - 90
+        for i in range(len(dwdbins)):
+            if dwdbins[i] < 0:
+                dwdbins[i] += 360
+        for i in range(len(dwdbins)):
+            d = dwdbins[i]
+            d = 360 - d
+            dwdbins[i] = d
+        rwdbins = np.radians(dwdbins)
+
+        N = len(wd)
+        wdN = nwdbins
+        wsN = len(wsbins) - 1
+        if colors is None:
+            colors = plotutil.makecolors(wsN, cmap=cmap, alpha=alpha)
+
+        wd = wd + 360. / wdN / 2
+        wd[wd > 360] = wd - 360
+        rwd = np.radians(wd)
+
+        width = kwargs.pop('width', 0.5)
+        if width > 1:
+            width = 1
+        if width <= 0:
+            width = 0.2
+        theta = rwdbins[:-1]
+        width = 2. * width * np.pi / wdN
+
+        bars = []
+        hhist = 0
+        rrmax = 0
+        for i in range(wsN):
+            idx = np.where((ws >= wsbins[i]) * (ws < wsbins[i + 1]))
+            if idx is None:
+                continue
+            s_wd = rwd[idx]
+            wdhist = np.histogram(s_wd, wdbins)[0].astype('float')
+            wdhist = wdhist / N
+            rrmax = max(rrmax, wdhist.max())
+            lab = '%s - %s' % (wsbins[i], wsbins[i + 1])
+            bb = self.bar(theta, wdhist, width, bottom=hhist, color=colors[i],
+                          edgecolor='gray', label=lab, morepoints=True)
+            bars.append(bb)
+            hhist = hhist + wdhist
+
+        if rmax is None:
+            rmax = math.ceil(rrmax)
+        self.set_rmax(rmax)
+        if not rtickloc is None:
+            self.set_rtick_locations(rtickloc)
+        if not rticks is None:
+            self.set_rticks(rticks)
+        self.set_rtick_format('%')
+        self.set_rlabel_position(rlabelpos)
+        self.set_xtick_locations(np.arange(0., 360., 360. / wdN))
+        step = 16 / nwdbins
+        if xticks is None:
+            xticks = ['E', 'ENE', 'NE', 'NNE', 'N', 'NNW', 'NW', 'WNW', 'W',
+                      'WSW', 'SW', 'SSW', 'S', 'SSE', 'SE', 'ESE']
+            xticks = xticks[::step]
+        elif not xticks:
+            xticks = [''] * nwdbins
+        self.set_xticks(xticks)
+
+        return bars
+
+
+def _get_font_style(style):
+    """
+    Convert a font style string to the Java ``Font`` constant.
+    """
+    style = style.lower()
+    if style == 'bold':
+        return Font.BOLD
+    elif style == 'italic':
+        return Font.ITALIC
+    else:
+        return Font.PLAIN
 
 ####################################################

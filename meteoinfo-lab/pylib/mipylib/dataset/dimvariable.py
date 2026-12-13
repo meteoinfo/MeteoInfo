@@ -241,13 +241,13 @@ class DimVariable(object):
                 inpt = Coordinate(xlim[0], ylim[0])
                 outpt1 = Reproject.reprojectPoint(inpt, fromproj, self.proj)
                 if len(xlim) == 1:
-                    xlim = [outpt1.X]
-                    ylim = [outpt1.Y]
+                    xlim = [outpt1.x]
+                    ylim = [outpt1.y]
                 else:
                     inpt = Coordinate(xlim[1], ylim[1])
                     outpt2 = Reproject.reprojectPoint(inpt, fromproj, self.proj)
-                    xlim = [outpt1.X, outpt2.X]
-                    ylim = [outpt1.Y, outpt2.Y]
+                    xlim = [outpt1.x, outpt2.x]
+                    ylim = [outpt1.y, outpt2.y]
 
                 for i in range(0, self.ndim):
                     if i == xidx:

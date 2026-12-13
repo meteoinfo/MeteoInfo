@@ -27,6 +27,7 @@ import org.meteoinfo.projection.KnownCoordinateSystems;
 import org.meteoinfo.projection.ProjectionInfo;
 
 import java.awt.*;
+import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -154,6 +155,23 @@ public class EarthAxes extends Axes {
         xAxis.setMinMaxValue(dataExtent.minX, dataExtent.maxX);
         yAxis.setMinMaxValue(dataExtent.minY, dataExtent.maxY);
         zAxis.setMinMaxValue(dataExtent.minZ, dataExtent.maxZ);
+    }
+
+    /**
+     * Transform a geographic coordinate to a pixel coordinate of the canvas.
+     * The longitude / latitude / altitude position is converted to the earth
+     * centred cartesian scene coordinates before the camera projection is
+     * applied.
+     *
+     * @param x Longitude
+     * @param y Latitude
+     * @param z Altitude above the earth surface in km
+     * @return Pixel coordinate of the canvas
+     */
+    @Override
+    public Point2D dataToScreen(double x, double y, double z) {
+        Vector3f xyz = SphericalTransform.transform((float) x, (float) y, (float) z);
+        return super.dataToScreen(xyz.x, xyz.y, xyz.z);
     }
 
     /**

@@ -196,6 +196,9 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
         } else {
             updateGraphics((PointBreak) this.legendBreak);
         }
+        //The OpenGL renderers keep their vertex buffers between frames, so the
+        //change has to be reported to them (data animation).
+        this.setUpdated(true);
     }
 
     protected void updateGraphics() {

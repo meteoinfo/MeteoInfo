@@ -414,14 +414,19 @@ public class LineRender extends JOGLGraphicRender {
 
     @Override
     public void setTransform(Transform transform, boolean alwaysUpdateBuffers) {
+        //A graphic edited in place (e.g. an animation that only changes the
+        //data) keeps the same transform, so the transform comparison alone is
+        //not enough to know that the vertex buffer is stale.
+        boolean updated = ((Graphic) this.linealGraphic).isUpdated();
         boolean updateBuffer = true;
-        if (!alwaysUpdateBuffers && this.transform != null && this.transform.equals(transform))
+        if (!alwaysUpdateBuffers && !updated && this.transform != null
+                && this.transform.equals(transform))
             updateBuffer = false;
 
         super.setTransform((Transform) transform.clone());
 
         if (updateBuffer) {
-            if (this.vertexPosition == null || this.linePointNumbers == null) {
+            if (updated || this.vertexPosition == null || this.linePointNumbers == null) {
                 this.linealGraphic.updateVertex();
                 this.vertexPosition = this.linealGraphic.getVertexPosition();
                 this.vertexColor = this.linealGraphic.getVertexColor();
@@ -436,12 +441,17 @@ public class LineRender extends JOGLGraphicRender {
             sizeColor = colorBuffer.capacity() * Float.BYTES;
             int totalSize = sizePosition + sizeColor;
 
-            gl.glGenBuffers(1, vbo);
+            //Reuse the buffer when it belongs to the current GL context,
+            //otherwise every animation frame would allocate a new VBO.
+            if (vbo.get(0) == 0 || !gl.glIsBuffer(vbo.get(0))) {
+                gl.glGenBuffers(1, vbo);
+            }
             gl.glBindBuffer(GL.GL_ARRAY_BUFFER, vbo.get(0));
             gl.glBufferData(GL.GL_ARRAY_BUFFER, totalSize, null, GL.GL_STATIC_DRAW);
             gl.glBufferSubData(GL.GL_ARRAY_BUFFER, 0, sizePosition, vertexBuffer);
             gl.glBufferSubData(GL.GL_ARRAY_BUFFER, sizePosition, sizeColor, colorBuffer);
             gl.glBindBuffer(GL.GL_ARRAY_BUFFER, 0);
+            ((Graphic) this.linealGraphic).setUpdated(false);
 
             if (this.streamline) {
                 this.updateConeVertex();

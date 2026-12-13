@@ -570,10 +570,11 @@ def pie(x, explode=None, labels=None, colors=None, autopct=None, pctdistance=0.6
         else:
             g_axes = polaraxes()
     else:
-        if isinstance(g_figure, Figure) and not isinstance(g_axes, PolarAxes):
+        #Use the current axes (including subplot axes of a JOGL figure), so the
+        #pie is drawn on the axes selected by subplot()/caxes(). Only a real 3D
+        #axes is replaced by a pie aware axes.
+        if g_axes.ndim == 3:
             g_axes = polaraxes()
-        elif g_axes.ndim == 3:
-            g_axes = axes()
 
     r = g_axes.pie(x, explode, labels, colors, autopct, pctdistance, shadow,
                    labeldistance, startangle, radius, wedgeprops, **kwargs)
@@ -723,7 +724,16 @@ def show(newfig=True):
                     panel = GLChartPanel(g_figure, g_figure.width, g_figure.height)
                     figureDock.addFigure(panel)
             else:
-                panel = figureDock.getCurrentFigure()
+                #Reuse the current figure window: the new figure model is
+                #shown in a panel that replaces the current tab content, so
+                #`newfig=False` redraws in the same window instead of opening
+                #another one. Without this the new figure is never displayed
+                #and draw() keeps painting the previous one.
+                if isinstance(g_figure, Figure):
+                    panel = GLChartPanel(g_figure, g_figure.width, g_figure.height)
+                else:
+                    panel = g_figure
+                figureDock.setCurrentFigure(panel)
         if isinstance(g_figure, Figure) and panel is not None:
             g_figure._set_panel(panel)
 
@@ -849,12 +859,18 @@ def axes(*args, **kwargs):
     
     :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
         height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
+    :param units: (*string*) Optional, units of the position ['normalized' | 'pixels']. A pixel
+        position is measured from the bottom left corner of the figure, so a fixed size axes can
+        be placed at a point given by `data2pixel`.
     :param outerposition: (*list*) Optional, axes size and location, including labels and margin.
     :param polar: (*boolean*) Optional, create a polar axes or not. Default is ``False`` .
     :param aspect: (*string*) ['equal' | 'auto'] or a number. If a number the ratio of x-unit/y-unit in screen-space.
         Default is 'auto'.
     :param bgcolor: (*Color*) Optional, axes background color.
     :param axis: (*boolean*) Optional, set all axis visible or not. Default is ``True`` .
+    :param axison: (*boolean*) Optional, the map axes name of *axis* .
+    :param frameon: (*boolean*) Optional, draw the axes box frame or not. Default is ``None``
+        with the frame state kept unchanged.
     :param bottomaxis: (*boolean*) Optional, set bottom axis visible or not. Default is ``True`` .
     :param leftaxis: (*boolean*) Optional, set left axis visible or not. Default is ``True`` .
     :param topaxis: (*boolean*) Optional, set top axis visible or not. Default is ``True`` .
@@ -911,16 +927,19 @@ def axesm(*args, **kwargs):
     :param projection: (*ProjectionInfo*) Optional, map projection, default is longlat projection.
     :param position: (*list*) Optional, axes position specified by *position=* [left, bottom, width
         height] in normalized (0, 1) units. Default is [0.13, 0.11, 0.775, 0.815].
+    :param units: (*string*) Optional, units of the position ['normalized' | 'pixels'].
     :param bgcolor: (*Color*) Optional, axes background color.
     :param axis: (*boolean*) Optional, set all axis visible or not. Default is ``True`` .
+    :param axison: (*boolean*) Optional, show the axis lines and tick labels or not. Default is
+        ``True`` .
     :param bottomaxis: (*boolean*) Optional, set bottom axis visible or not. Default is ``True`` .
     :param leftaxis: (*boolean*) Optional, set left axis visible or not. Default is ``True`` .
     :param topaxis: (*boolean*) Optional, set top axis visible or not. Default is ``True`` .
     :param rightaxis: (*boolean*) Optional, set right axis visible or not. Default is ``True`` .
     :param xyscale: (*int*) Optional, set scale of x and y axis, default is 1. It is only
         valid in longlat projection.
-    :param frameon: (*boolean*) Optional, set frame visible or not. Default is ``False`` for lon/lat
-        projection, ortherwise is ``True``.
+    :param frameon: (*boolean*) Optional, set the plot box frame visible or not. Default is
+        ``None`` with the frame state kept unchanged.
     :param tickfontname: (*string*) Optional, set axis tick labels font name. Default is ``Arial`` .
     :param tickfontsize: (*int*) Optional, set axis tick labels font size. Default is 14.
     :param tickbold: (*boolean*) Optional, set axis tick labels font bold or not. Default is ``False`` .

@@ -2,11 +2,14 @@ package org.meteoinfo.chart.graphic;
 
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.LineString;
+import org.meteoinfo.geometry.geoprocess.Spline;
+import org.meteoinfo.geometry.special.CurveLineString;
 import org.meteoinfo.geometry.legend.*;
 import org.meteoinfo.ndarray.Array;
 import org.meteoinfo.ndarray.IndexIterator;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 public class LineGraphic extends Graphic implements LinealGraphic {
@@ -146,6 +149,12 @@ public class LineGraphic extends Graphic implements LinealGraphic {
             this.geometry = new LineString();
         }
         this.geometry.setCoordinates(points);
+        //The vertex arrays and the OpenGL buffers built from the previous data
+        //are invalid now, so they must be rebuilt on the next draw.
+        this.vertexPosition = null;
+        this.vertexColor = null;
+        this.linePointNumbers = null;
+        this.setUpdated(true);
     }
 
     protected void updateShapeLegend(LegendScheme legendScheme) {
@@ -252,7 +261,15 @@ public class LineGraphic extends Graphic implements LinealGraphic {
      * @param value Curve line or not
      */
     public void setCurve(boolean value) {
+        if (this.curve == value) {
+            return;
+        }
         this.curve = value;
+        //The vertex arrays are built from the curve flag
+        this.vertexPosition = null;
+        this.vertexColor = null;
+        this.linePointNumbers = null;
+        this.setUpdated(true);
     }
 
     /**
@@ -362,15 +379,22 @@ public class LineGraphic extends Graphic implements LinealGraphic {
 
     @Override
     public void updateVertex() {
-        int vertexNum = this.getNumPoints();
+        List<Coordinate> ps = this.getGeometry().getCoordinates();
+        if (this.isCurveLine() && ps.size() > 2) {
+            //A curve line is a cardinal spline through the data points. The
+            //same sampling as the Java2D renderer (Draw.drawCurveLine) is used
+            //so both backends show the same curve.
+            ps = Arrays.asList(Spline.cardinalSpline(
+                    ps.toArray(new Coordinate[ps.size()]), 5));
+        }
+        int vertexNum = ps.size();
 
         vertexPosition = new float[vertexNum * 3];
         vertexColor = new float[vertexNum * 4];
         int i = 0;
         float[] color;
         linePointNumbers = new ArrayList<>();
-        List<Coordinate> ps = this.getGeometry().getCoordinates();
-        linePointNumbers.add(ps.size());
+        linePointNumbers.add(vertexNum);
         for (Coordinate p : ps) {
             vertexPosition[i] = (float) p.x;
             vertexPosition[i + 1] = (float) p.y;
@@ -381,9 +405,15 @@ public class LineGraphic extends Graphic implements LinealGraphic {
         ColorBreak cb = this.getLegendBreak();
         i = 0;
         if (cb.getBreakType() == BreakTypes.COLOR_BREAK_COLLECTION) {
+            ColorBreakCollection cbc = (ColorBreakCollection) cb;
+            int breakNum = cbc.size();
             PolylineBreak lineBreak;
             for (int j = 0; j < vertexNum; j++) {
-                lineBreak = (PolylineBreak) ((ColorBreakCollection) cb).get(j);
+                //A curve has more vertices than color breaks, so the colors
+                //are spread over the sampled points.
+                int k = breakNum == vertexNum ? j
+                        : (int) Math.round(j * (breakNum - 1.0) / Math.max(1, vertexNum - 1));
+                lineBreak = (PolylineBreak) cbc.get(k);
                 color = lineBreak.getColor().getRGBComponents(null);
                 System.arraycopy(color, 0, vertexColor, i * 4, 4);
                 i++;
@@ -395,5 +425,15 @@ public class LineGraphic extends Graphic implements LinealGraphic {
                 i++;
             }
         }
+    }
+
+    /**
+     * Whether the line is drawn as a smooth curve. A {@link CurveLineString}
+     * geometry also plots as a curve.
+     *
+     * @return Curve or not
+     */
+    private boolean isCurveLine() {
+        return this.curve || this.getGeometry() instanceof CurveLineString;
     }
 }

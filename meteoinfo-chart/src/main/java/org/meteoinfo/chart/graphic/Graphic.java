@@ -48,6 +48,13 @@ package org.meteoinfo.chart.graphic;
      //range of a data plot; an axes containing only such graphics still fits
      //its content.
      protected boolean ignoreExtent = false;
+     /**
+      * Whether the graphic data changed since it was last uploaded to a
+      * renderer. OpenGL renderers keep their vertex data in VBOs and rebuild
+      * them only when the transform changes, so a graphic whose data is edited
+      * in place (an animation) has to report the change here.
+      */
+     protected boolean updated = true;
      // </editor-fold>
      // <editor-fold desc="Constructor">
 
@@ -110,7 +117,27 @@ package org.meteoinfo.chart.graphic;
       */
      public void setGeometry(Geometry aShape) {
          geometry = aShape;
+         this.updated = true;
          updateResizeAbility();
+     }
+
+     /**
+      * Whether the graphic data changed since it was last uploaded to a
+      * renderer.
+      *
+      * @return Updated or not
+      */
+     public boolean isUpdated() {
+         return this.updated;
+     }
+
+     /**
+      * Set whether the graphic data changed since it was last uploaded.
+      *
+      * @param value Updated or not
+      */
+     public void setUpdated(boolean value) {
+         this.updated = value;
      }
 
      /**

@@ -280,8 +280,12 @@ public class PointRender extends JOGLGraphicRender {
 
     @Override
     public void setTransform(Transform transform, boolean alwaysUpdateBuffers) {
+        //A point collection edited in place (data animation) keeps the same
+        //transform, so the transform comparison alone does not tell whether the
+        //marker buffers are stale.
+        boolean updated = ((Graphic) this.graphics).isUpdated();
         boolean updateBuffer = true;
-        if (!alwaysUpdateBuffers && !this.dpiScaleDirty && this.transform != null
+        if (!alwaysUpdateBuffers && !updated && !this.dpiScaleDirty && this.transform != null
                 && this.transform.equals(transform))
             updateBuffer = false;
 
@@ -293,15 +297,17 @@ public class PointRender extends JOGLGraphicRender {
         if (!this.sphere) {
             this.markerDirty = true;
             this.dpiScaleDirty = false;
+            ((Graphic) this.graphics).setUpdated(false);
             return;
         }
 
-        if (this.vertexPosition == null) {
+        if (this.vertexPosition == null || updated) {
             this.updateVertex();
         } else {
             this.updateSphereVertexPosition();
         }
         this.dpiScaleDirty = false;
+        ((Graphic) this.graphics).setUpdated(false);
         FloatBuffer vertexBuffer = GLBuffers.newDirectFloatBuffer(this.vertexPosition);
         sizePosition = vertexBuffer.capacity() * Float.BYTES;
 

@@ -115,6 +115,7 @@ public class LineGraphicCollection extends GraphicCollection implements LinealGr
         } catch (Exception e) {
             e.printStackTrace();
         }
+        this.markDataChanged();
     }
 
     protected void updateGraphics(List<Array> data, List<PolylineBreak> lineBreaks) {
@@ -148,6 +149,7 @@ public class LineGraphicCollection extends GraphicCollection implements LinealGr
         } catch (Exception e) {
             e.printStackTrace();
         }
+        this.markDataChanged();
     }
 
     protected void updateGraphics(List<Array> data, List<Array> cData, LegendScheme ls) {
@@ -178,6 +180,7 @@ public class LineGraphicCollection extends GraphicCollection implements LinealGr
         } catch (Exception e) {
             e.printStackTrace();
         }
+        this.markDataChanged();
     }
 
     protected void updateGraphics(List<Array> data, Array cData, LegendScheme ls) {
@@ -214,6 +217,18 @@ public class LineGraphicCollection extends GraphicCollection implements LinealGr
         } catch (Exception e) {
             e.printStackTrace();
         }
+        this.markDataChanged();
+    }
+
+    /**
+     * The child graphics were rebuilt from new data, so the cached vertex
+     * arrays and the renderer buffers must be rebuilt too.
+     */
+    private void markDataChanged() {
+        this.vertexPosition = null;
+        this.vertexColor = null;
+        this.linePointNumbers = null;
+        this.setUpdated(true);
     }
 
     /**

@@ -167,6 +167,9 @@ public class AxesRenderer implements GLEventListener {
         }
 
         this.plot.updateMatrix(gl);
+        //Keep the data camera matrices: the ones read back at the end of the
+        //frame hold the identity model-view used by the 2-D overlays.
+        this.plot.captureDataMatrices();
 
         if (this.plot.background != null) {
             float[] rgba = this.plot.background.getRGBComponents(null);
@@ -276,6 +279,7 @@ public class AxesRenderer implements GLEventListener {
         this.dataArea = dataArea;
         this.canvasHeight = height <= 0 ? 1 : height;
         this.plot.canvasHeight = this.canvasHeight;
+        this.plot.canvasWidth = width <= 0 ? 1 : width;
 
         Rectangle2D renderArea = dataArea;
         float margin = MIN_2D_AXIS_MARGIN * this.plot.dpiScale;

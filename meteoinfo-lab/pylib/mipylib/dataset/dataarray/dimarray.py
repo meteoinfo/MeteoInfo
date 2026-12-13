@@ -202,8 +202,8 @@ class DimArray(NDArray):
                 outpt1 = Reproject.reprojectPoint(inpt, fromproj, self.proj)
                 inpt = Coordinate(xlim[1], ylim[1])
                 outpt2 = Reproject.reprojectPoint(inpt, fromproj, self.proj)
-                xlim = [outpt1.X, outpt2.X]
-                ylim = [outpt1.Y, outpt2.Y]
+                xlim = [outpt1.x, outpt2.x]
+                ylim = [outpt1.y, outpt2.y]
                 for i in range(0, self.ndim):
                     if i == xidx:
                         indices[i] = str(xlim[0]) + ':' + str(xlim[1])

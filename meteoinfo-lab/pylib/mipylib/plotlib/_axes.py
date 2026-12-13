@@ -168,11 +168,19 @@ class Axes(object):
         if not distance is None:
             self._axes.setDistance(distance)
         axis = kwargs.pop('axis', True)
+        #`axison` is the map axes name for the same setting
+        axison = kwargs.pop('axison', None)
+        if not axison is None:
+            axis = axison
         if not axis:
             self._axes.setDrawBase(False)
             self._axes.setBoxed(False)
             self._axes.setDisplayXY(False)
             self._axes.setDisplayZ(False)
+        frameon = kwargs.pop('frameon', None)
+        if not frameon is None:
+            #Only the plot box frame remains when the axis is turned off
+            self._axes.setBoxed(frameon)
 
     def _set_plot(self, plot):
         """
@@ -1418,20 +1426,32 @@ class Axes(object):
     def data2pixel(self, x, y, z=None):
         """
         Transform data coordinate to screen coordinate
-        
+
         :param x: (*float*) X coordinate.
         :param y: (*float*) Y coordinate.
-        :param z: (*float*) Z coordinate - only used for 3-D axes.
+        :param z: (*float*) Z coordinate. Default is ``None`` with 0 used.
+
+        :returns: (*tuple*) X/Y pixel coordinates of the figure, with the origin at
+            the bottom left corner. The axes must have been drawn before calling
+            this function.
         """
-        r = self._axes.project(x, y, z)
-        x = r.x
-        y = r.y
-        rect = self._axes.getPositionArea()
-        r = self._axes.projToScreen(x, y, rect)
-        sx = r[0] + rect.getX()
-        sy = r[1] + rect.getY()
-        sy = self._figure.get_size()[1] - sy
-        return sx, sy
+        if z is None:
+            z = 0.
+        #Render the current state first so the camera matrices belong to the
+        #current layout, otherwise a position or limit change made after the
+        #last repaint would not be taken into account.
+        figure = self._figure
+        if not figure is None:
+            panel = None
+            if hasattr(figure, '_get_panel'):
+                panel = figure._get_panel()
+            if not panel is None:
+                try:
+                    panel.display()
+                except Exception:
+                    pass
+        p = self._axes.dataToScreen(x, y, z)
+        return p.x, p.y
 
     def grid(self, b=None, **kwargs):
         """
@@ -7347,6 +7367,49 @@ class MapAxes(Axes):
     def projection(self):
         return self._axes.getProjInfo()
 
+    def axis(self, limits=None, lonlat=True):
+        """
+        Sets the min and max of the x and y map axes, with
+        ``[xmin, xmax, ymin, ymax]`` .
+
+        :param limits: (*list*) Min and max of the x and y map axes.
+        :param lonlat: (*boolean*) Is longitude/latitude or not.
+        """
+        if limits is None:
+            self._axes.setFixExtent(False)
+            self._axes.setDrawExtent(self._axes.getExtent().clone())
+            self._axes.setFixExtent(True)
+            return True
+        if len(limits) != 4:
+            print('The limits parameter must be a list with 4 elements: xmin, xmax, ymin, ymax!')
+            return None
+        extent = Extent(limits[0], limits[1], limits[2], limits[3])
+        projection = self._axes.getProjInfo()
+        if lonlat and projection is not None and not projection.isLonLat():
+            from org.meteoinfo.projection import ProjectionUtil, ProjectionInfo
+            extent = ProjectionUtil.getProjectionExtent(ProjectionInfo.LONG_LAT,
+                                                        projection, extent)
+        self._axes.setFixExtent(True)
+        self._axes.setDrawExtent(extent)
+        self.stale = True
+        return True
+
+    def data2pixel(self, x, y, z=None):
+        """
+        Transform longitude/latitude coordinate to screen coordinate
+
+        :param x: (*float*) Longitude.
+        :param y: (*float*) Latitude.
+        :param z: (*float*) Z coordinate. Default is ``None`` with 0 used.
+
+        :returns: (*tuple*) X/Y pixel coordinates of the figure, with the origin at
+            the bottom left corner. The axes must have been drawn before calling
+            this function.
+        """
+        projection = self._axes.getProjInfo()
+        if not projection.isLonLat():
+            x, y = migeo.project(x, y, toproj=projection)
+        return Axes.data2pixel(self, x, y, z)
 
 class EarthAxes(Axes):
     """

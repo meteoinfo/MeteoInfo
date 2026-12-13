@@ -52,6 +52,7 @@ import javax.imageio.ImageIO;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.geom.Arc2D;
+import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
@@ -134,6 +135,20 @@ public class Axes extends Plot {
     protected int viewport[] = new int[4];
     protected float mvmatrix[] = new float[16];
     protected float projmatrix[] = new float[16];
+    /**
+     * Model-view and projection matrices captured during the data pass of the
+     * last frame. The matrices read back after the frame (when the axes labels
+     * and legends are drawn) no longer hold the data camera, so they cannot be
+     * used to project data coordinates. See {@link #dataToScreen}.
+     */
+    protected float[] dataMvmatrix = new float[16];
+    protected float[] dataProjmatrix = new float[16];
+    /**
+     * Whether the camera matrices and the viewport were captured from a
+     * rendered frame. Used by {@link #dataToScreen} to fail with a clear
+     * message instead of returning garbage before the first draw.
+     */
+    protected boolean matricesValid;
     protected Matrix4f modelViewMatrix = new Matrix4f();
     protected Matrix4f projectionMatrix = new Matrix4f();
     protected Matrix4f viewProjMatrix = new Matrix4f();
@@ -181,6 +196,8 @@ public class Axes extends Plot {
     protected int height;
     /** Height of the GL drawable in pixels; used to convert AWT to GL y coordinates. */
     protected int canvasHeight;
+    /** Width of the GL drawable in pixels; used by custom legend placement. */
+    protected int canvasWidth;
     protected Rectangle2D renderArea;
     protected float tickSpace = 5.0f;
     private static final float TICK_LENGTH = 4.0f;
@@ -2214,6 +2231,17 @@ public class Axes extends Plot {
     }
 
     /**
+     * Capture the camera matrices of the current (data) rendering pass so data
+     * coordinates can be transformed to pixels after the frame is finished.
+     * Called by the renderer right after the data camera was loaded.
+     */
+    void captureDataMatrices() {
+        System.arraycopy(this.mvmatrix, 0, this.dataMvmatrix, 0, 16);
+        System.arraycopy(this.projmatrix, 0, this.dataProjmatrix, 0, 16);
+        this.matricesValid = true;
+    }
+
+    /**
      * Get 3D coordinates from screen 2D coordinates
      * @param x X coordinate
      * @param y Y coordinate
@@ -2278,6 +2306,44 @@ public class Axes extends Plot {
             coord[1] -= viewport[1];
 
         return new Vector2f(coord[0], coord[1]);
+    }
+
+    /**
+     * Transform a data coordinate to a pixel coordinate of the canvas.
+     * <p>
+     * The camera matrices of the last rendered frame are used, so the axes has
+     * to be drawn at least once (a GUI repaint or an off-screen display) before
+     * this method is called. The returned point is measured in canvas pixels
+     * from the bottom left corner, which is the pixel origin used by the axes
+     * position when its units are {@code pixels}.
+     * </p>
+     *
+     * @param x Data x coordinate
+     * @param y Data y coordinate
+     * @param z Data z coordinate
+     * @return Pixel coordinate of the canvas
+     */
+    public Point2D dataToScreen(double x, double y, double z) {
+        if (!this.matricesValid) {
+            throw new IllegalStateException("The axes has not been drawn yet, "
+                    + "call draw() before transforming data coordinates to pixels.");
+        }
+        float[] coord = new float[4];
+        this.glu.gluProject((float) x, (float) y, (float) z, this.dataMvmatrix, 0,
+                this.dataProjmatrix, 0, this.viewport, 0, coord, 0);
+
+        return new Point2D.Double(coord[0], coord[1]);
+    }
+
+    /**
+     * Transform a data coordinate to a pixel coordinate of the canvas.
+     *
+     * @param x Data x coordinate
+     * @param y Data y coordinate
+     * @return Pixel coordinate of the canvas
+     */
+    public Point2D dataToScreen(double x, double y) {
+        return this.dataToScreen(x, y, 0.0);
     }
 
     /**
@@ -2585,6 +2651,25 @@ public class Axes extends Plot {
         zMin = this.transform.zRender(axesExtent.minZ);
         zMax = this.transform.zRender(axesExtent.maxZ);
 
+        if (is2D()) {
+            //A 2-D plot box is a flat frame, so all four sides are drawn with
+            //the axis line style. The two faces of the 3-D box collapse to one
+            //vertical and one horizontal edge in this view, which leaves the
+            //frame open at the left and bottom (visible on an inset map with
+            //the axis turned off).
+            Color frameColor = this.xAxis.getLineColor() == null
+                    ? Color.black : this.xAxis.getLineColor();
+            float[] frgba = frameColor.getRGBComponents(null);
+            gl.glColor4f(frgba[0], frgba[1], frgba[2], frgba[3]);
+            gl.glLineWidth(this.xAxis.getLineWidth() * this.dpiScale);
+            gl.glBegin(GL2.GL_LINE_LOOP);
+            gl.glVertex3f(xMin, yMin, zMin);
+            gl.glVertex3f(xMax, yMin, zMin);
+            gl.glVertex3f(xMax, yMax, zMin);
+            gl.glVertex3f(xMin, yMax, zMin);
+            gl.glEnd();
+            return;
+        }
         float[] rgba = this.gridLine.getColor().getRGBComponents(null);
         gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
         gl.glLineWidth(this.gridLine.getSize() * this.dpiScale);
@@ -4516,6 +4601,8 @@ public class Axes extends Plot {
                     if (textClip) {
                         gl.glDisable(GL.GL_SCISSOR_TEST);
                     }
+                } else if (geometry instanceof ChartText) {
+                    drawChartText(gl, (ChartText) geometry);
                 }
                 break;
             default:
@@ -5250,10 +5337,16 @@ public class Axes extends Plot {
             case TEXT:
                 if (this.clipPlane)
                     this.disableClipPlane(gl);
-                boolean textClip = this.beginTextClip(gl);
-                this.drawText(gl, (ChartText3D) shape);
-                if (textClip) {
-                    gl.glDisable(GL.GL_SCISSOR_TEST);
+                if (shape instanceof ChartText3D) {
+                    boolean textClip = this.beginTextClip(gl);
+                    this.drawText(gl, (ChartText3D) shape);
+                    if (textClip) {
+                        gl.glDisable(GL.GL_SCISSOR_TEST);
+                    }
+                } else if (shape instanceof ChartText) {
+                    //Plain chart texts (pie labels) are drawn without the data
+                    //area scissor so labels outside the pie stay visible.
+                    this.drawChartText(gl, (ChartText) shape);
                 }
                 if (this.clipPlane)
                     this.enableClipPlane(gl);
@@ -5495,6 +5588,22 @@ public class Axes extends Plot {
         } else {
             this.drawString(gl, text, xyz.x, xyz.y, xyz.z, text.getXAlign(), text.getYAlign());
         }
+    }
+
+    /**
+     * Draw a plain 2-D chart text (not a {@link ChartText3D}). Pie labels and
+     * other chart texts added as graphics use this path. The text is rendered
+     * in screen space without the data area scissor so labels placed just
+     * outside a pie remain visible.
+     *
+     * @param gl GL context
+     * @param text Chart text
+     */
+    protected void drawChartText(GL2 gl, ChartText text) {
+        gl.glDepthFunc(GL.GL_ALWAYS);
+        this.drawString(gl, text, (float) text.getX(), (float) text.getY(), 0.0f,
+                text.getXAlign(), text.getYAlign(), text.getAngle());
+        gl.glDepthFunc(GL2.GL_LEQUAL);
     }
 
     protected void drawText3D(GL2 gl, ChartText3D text) {
@@ -7638,9 +7747,9 @@ public class Axes extends Plot {
         if (font == null) {
             font = this.xAxis.getTickLabelFont();
         }
-        float lineHeight = 20.0f * dpi;
-        float symWidth = 30.0f * dpi;
-        float gap = 6.0f * dpi;
+        float lineHeight = 18.0f * dpi;
+        float symWidth = 24.0f * dpi;
+        float gap = 5.0f * dpi;
         this.updateTextRender(font);
         float maxText = 0;
         for (ColorBreak cb : breaks) {
@@ -7674,7 +7783,20 @@ public class Axes extends Plot {
         float px = (float) parea.getX() + 8.0f * dpi;
         float py = (float) parea.getY() + 8.0f * dpi;
         LegendPosition pos = legend.getPosition();
-        if (pos == LegendPosition.UPPER_RIGHT) {
+        if (pos == LegendPosition.CUSTOM) {
+            //x/y are normalized to the axes outer position area (the subplot
+            //rectangle), with y measured from its bottom. For a single axes
+            //the outer area is the whole figure.
+            float fw = this.canvasWidth > 0 ? this.canvasWidth
+                    : (float) (parea.getX() + parea.getWidth());
+            float fh = this.canvasHeight > 0 ? this.canvasHeight
+                    : (float) (parea.getY() + parea.getHeight());
+            Rectangle2D oarea = this.getOuterPositionArea(
+                    new Rectangle2D.Double(0, 0, fw, fh));
+            px = (float) (oarea.getX() + oarea.getWidth() * legend.getX());
+            py = (float) (oarea.getY() + oarea.getHeight()
+                    * (1.0 - legend.getY()) - h);
+        } else if (pos == LegendPosition.UPPER_RIGHT) {
             px = (float) (parea.getX() + parea.getWidth()) - w - 8.0f * dpi;
         } else if (pos == LegendPosition.LOWER_LEFT) {
             py = (float) (parea.getY() + parea.getHeight()) - h - 8.0f * dpi;
@@ -7765,8 +7887,8 @@ public class Axes extends Plot {
                     }
                     Color lc = pb.getSymbolColor() != null ? pb.getSymbolColor() : lineColor;
                     float size = pb.getSymbolSize() > 0 ? pb.getSymbolSize() : 6.0f;
-                    // Enlarge the legend marker a bit so it is clearly visible
-                    float radius = Math.max(4.5f, Math.max(size, 8.0f) * 0.75f) * dpi;
+                    //Keep the legend marker clear but smaller than before
+                    float radius = Math.max(3.5f, Math.max(size, 8.0f) * 0.6f) * dpi;
                     this.drawLegendMarker(gl, ps, sx0 + symWidth / 2.0f, cy,
                             radius, fc, lc);
                 }
@@ -7776,13 +7898,13 @@ public class Axes extends Plot {
                 Color fc = pb.isDrawFill() ? color : null;
                 Color lc = pb.getOutlineColor() != null ? pb.getOutlineColor() : color;
                 this.drawLegendMarker(gl, pb.getStyle(), sx0 + symWidth / 2.0f, cy,
-                        Math.max(3.0f, pb.getSize() * 0.5f) * dpi, fc, lc);
+                        Math.max(2.5f, pb.getSize() * 0.4f) * dpi, fc, lc);
             } else if (cb instanceof PolygonBreak) {
                 PolygonBreak pb = (PolygonBreak) cb;
                 float[] rgba = pb.getColor().getRGBComponents(null);
                 gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
-                // Taller swatch so the legend block is easier to read
-                float half = Math.max(5.0f * dpi, lineHeight * 0.42f);
+                //Smaller swatch: shorter and flatter than the text row
+                float half = Math.max(4.0f * dpi, lineHeight * 0.32f);
                 float[] c0 = this.toWorldPixel(sx0, cy - half);
                 float[] c1 = this.toWorldPixel(sx1, cy + half);
                 gl.glBegin(GL2.GL_QUADS);
@@ -7808,7 +7930,7 @@ public class Axes extends Plot {
                 //its color in the legend.
                 float[] rgba = cb.getColor().getRGBComponents(null);
                 gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
-                float half = Math.max(5.0f * dpi, lineHeight * 0.42f);
+                float half = Math.max(4.0f * dpi, lineHeight * 0.32f);
                 float[] c0 = this.toWorldPixel(sx0, cy - half);
                 float[] c1 = this.toWorldPixel(sx1, cy + half);
                 gl.glBegin(GL2.GL_QUADS);

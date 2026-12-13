@@ -595,7 +595,7 @@ def project(x, y, fromproj=KnownCoordinateSystems.geographic.world.WGS1984,
     else:
         inpt = Coordinate(x, y)
         outpt = Reproject.reprojectPoint(inpt, fromproj, toproj)
-        return outpt.X, outpt.Y
+        return outpt.x, outpt.y
 
 
 def projectxy(lon, lat, xnum, ynum, dx, dy, toproj, fromproj=None, pos='lowerleft'):

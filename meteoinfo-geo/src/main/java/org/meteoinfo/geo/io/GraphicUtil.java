@@ -73,6 +73,9 @@ public class GraphicUtil {
         switch (shapeFileType) {
             case POINT:
                 for (Point shape : (List<Point>) layer.getShapes()) {
+                    if (shape.getLegendIndex() < 0) {
+                        continue;
+                    }
                     Point s = new Point();
                     Coordinate pd = shape.getCoordinate();
                     pz = new Coordinate(pd.x + xshift, pd.y, offset);
@@ -83,6 +86,9 @@ public class GraphicUtil {
                 break;
             case POLYLINE:
                 for (MultiLineString shape : (List<MultiLineString>) layer.getShapes()) {
+                    if (shape.getLegendIndex() < 0) {
+                        continue;
+                    }
                     cb = ls.getLegendBreaks().get(shape.getLegendIndex());
                     for (LineString pl : (List<LineString>) shape.getPolylines()) {
                         MultiLineString s = new MultiLineString();
@@ -98,6 +104,9 @@ public class GraphicUtil {
                 break;
             case POLYGON:
                 for (MultiPolygon shape : (List<MultiPolygon>) layer.getShapes()) {
+                    if (shape.getLegendIndex() < 0) {
+                        continue;
+                    }
                     MultiPolygon s = new MultiPolygon();
                     List<Coordinate> plist = new ArrayList<>();
                     for (Coordinate pd : shape.getCoordinates()) {
@@ -118,6 +127,9 @@ public class GraphicUtil {
                 switch (shapeFileType) {
                     case POLYLINE_Z:
                         for (MultiLineString shape : (List<MultiLineString>) layer.getShapes()) {
+                            if (shape.getLegendIndex() < 0) {
+                                continue;
+                            }
                             cb = ls.getLegendBreaks().get(shape.getLegendIndex());
                             for (LineString pl : shape.getPolylines()) {
                                 MultiLineString s = new MultiLineString();
@@ -133,6 +145,9 @@ public class GraphicUtil {
                         break;
                     case POLYGON_Z:
                         for (MultiPolygon shape : (List<MultiPolygon>) layer.getShapes()) {
+                            if (shape.getLegendIndex() < 0) {
+                                continue;
+                            }
                             MultiPolygon s = new MultiPolygon();
                             List<Coordinate> plist = new ArrayList<>();
                             for (Coordinate pd : (List<Coordinate>) shape.getCoordinates()) {

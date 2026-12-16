@@ -50,6 +50,11 @@ public class MapGridLine3D extends MapGridLine {
             line.setCoordinates(points);
             Graphic graphic = new Graphic(line, this.lineBreak);
             graphic = ProjectUtil.projectClipGraphic(graphic, ProjectionInfo.LONG_LAT, projInfo);
+            if (graphic == null) {
+                //The line lies outside the projection domain (e.g. beyond the
+                //cutoff of a geostationary projection)
+                continue;
+            }
             graphic.getGeometry().setValue(lon);
             this.longitudeLines.add(graphic);
         }

@@ -2888,6 +2888,62 @@ public class GraphicFactory {
     }
 
     /**
+     * Create an image graphic from a buffered image placed on a given extent.
+     * The image coordinates are stored bottom-left, bottom-right, top-right,
+     * top-left, which is the order the renderers expect.
+     *
+     * @param image The buffered image
+     * @param xmin Minimum x coordinate
+     * @param xmax Maximum x coordinate
+     * @param ymin Minimum y coordinate
+     * @param ymax Maximum y coordinate
+     * @param offset Offset of the z axis
+     * @param zdir Z direction - x, y or z
+     * @param interpolation Interpolation option
+     * @return Image graphic
+     */
+    public static Graphic createImage(BufferedImage image, double xmin, double xmax,
+                                      double ymin, double ymax, double offset,
+                                      String zdir, String interpolation) {
+        Image ishape = new Image();
+        ishape.setImage(image);
+        if (interpolation != null) {
+            ishape.setInterpolation(interpolation);
+        }
+        List<Coordinate> coords = new ArrayList<>();
+        Extent ex3;
+        switch (zdir == null ? "z" : zdir.toLowerCase()) {
+            case "x":
+                ex3 = new Extent(offset, offset, xmin, xmax, ymin, ymax);
+                coords.add(new Coordinate(offset, xmin, ymin));
+                coords.add(new Coordinate(offset, xmax, ymin));
+                coords.add(new Coordinate(offset, xmax, ymax));
+                coords.add(new Coordinate(offset, xmin, ymax));
+                break;
+            case "y":
+                ex3 = new Extent(xmin, xmax, offset, offset, ymin, ymax);
+                coords.add(new Coordinate(xmin, offset, ymin));
+                coords.add(new Coordinate(xmax, offset, ymin));
+                coords.add(new Coordinate(xmax, offset, ymax));
+                coords.add(new Coordinate(xmin, offset, ymax));
+                break;
+            default:
+                ex3 = new Extent(xmin, xmax, ymin, ymax, offset, offset);
+                coords.add(new Coordinate(xmin, ymin, offset));
+                coords.add(new Coordinate(xmax, ymin, offset));
+                coords.add(new Coordinate(xmax, ymax, offset));
+                coords.add(new Coordinate(xmin, ymax, offset));
+                break;
+        }
+        // setCoordinate also updates the extent from the point, so the extent
+        // and the corner coordinates have to be set afterwards
+        ishape.setCoordinate(new Coordinate(xmin, ymin, offset));
+        ishape.setExtent(ex3);
+        ishape.setCoords(coords);
+        return new Graphic(ishape, new ColorBreak());
+    }
+
+    /**
      * Create image
      *
      * @param gdata data array

@@ -41,6 +41,8 @@ public class AxesRenderer implements GLEventListener {
     private int lastHeight;
     /** Legend properties that affect the layout. */
     private String legendSignature = "";
+    /** Draw extent / view used for the last layout. */
+    private String extentSignature = "";
 
     /**
      * Constructor.
@@ -72,6 +74,8 @@ public class AxesRenderer implements GLEventListener {
         GL2 gl = drawable.getGL().getGL2();
         this.plot.gl = gl;
         this.plot.glu = GLU.createGLU(gl);
+        //Textures of a previous context are not valid in the new one
+        this.plot.clearImageTextureCache(null);
         Font font = this.plot.xAxis.getTickLabelFont();
         this.plot.updateTextRender(font);
 
@@ -89,6 +93,7 @@ public class AxesRenderer implements GLEventListener {
     public void dispose(GLAutoDrawable drawable) {
         GL2 gl = drawable.getGL().getGL2();
         Program.destroyAllPrograms(gl);
+        this.plot.clearImageTextureCache(gl);
         this.plot.alwaysUpdateBuffers = true;
     }
 
@@ -118,6 +123,11 @@ public class AxesRenderer implements GLEventListener {
      * @param drawable GL drawable
      */
     public void display3D(GLAutoDrawable drawable) {
+        // The plot box (equal data aspect) and the saved layout areas depend on
+        // the data extent, so a zoom/pan needs a new layout, not only a new
+        // frame: otherwise the drawn box and the graph area used by the mouse
+        // handlers drift apart.
+        this.checkExtentLayout(drawable);
         // A legend added or changed after the last reshape (very common from a
         // script: plot, then colorbar) needs a new layout so the room reserved
         // by the tight inset and the viewport stay in sync.
@@ -182,6 +192,9 @@ public class AxesRenderer implements GLEventListener {
             gl.glClear(GL2.GL_DEPTH_BUFFER_BIT | GL2.GL_STENCIL_BUFFER_BIT);
         }
 
+        //The axes background is independent of the axes frame: an axes with
+        //axison=False still paints its facecolor/bgcolor.
+        this.plot.drawBackground(gl);
         if (this.plot.drawBase) {
             this.plot.drawBase(gl);
         }
@@ -193,6 +206,10 @@ public class AxesRenderer implements GLEventListener {
             this.plot.enableClipPlane(gl);
         }
 
+        if (this.plot instanceof MapAxes) {
+            //Projection boundary fill (below the map graphics)
+            ((MapAxes) this.plot).drawBoundaryFill(gl);
+        }
         this.plot.drawGridLine(gl);
         this.plot.setLight(gl);
 
@@ -203,6 +220,10 @@ public class AxesRenderer implements GLEventListener {
 
         if (this.plot.clipPlane) {
             this.plot.disableClipPlane(gl);
+        }
+        if (this.plot instanceof MapAxes) {
+            //Projection boundary line (outline of the projected domain)
+            ((MapAxes) this.plot).drawBoundary(gl);
         }
         if (this.plot.lighting.isEnable()) {
             this.plot.lighting.stop(gl);
@@ -462,6 +483,27 @@ public class AxesRenderer implements GLEventListener {
                 -this.plot.distance, this.plot.distance);
         gl.glMatrixMode(GL2.GL_MODELVIEW);
         return true;
+    }
+
+    /**
+     * Re-run the layout when the visible extent changed since the last reshape.
+     * Equal-aspect axes size their plot box from the data extent, so after a
+     * zoom/pan the box (and the graph area the mouse handlers use) has to be
+     * recomputed, not just the frame.
+     *
+     * @param drawable GL drawable
+     */
+    private void checkExtentLayout(GLAutoDrawable drawable) {
+        if (this.lastWidth <= 0 || this.lastHeight <= 0) {
+            return;
+        }
+        org.meteoinfo.geometry.Extent e = this.plot.getDrawExtent();
+        String sig = e.minX + "," + e.maxX + "," + e.minY + "," + e.maxY
+                + "|" + this.plot.getAngleX() + "," + this.plot.getAngleY();
+        if (!sig.equals(this.extentSignature)) {
+            this.extentSignature = sig;
+            this.reshape(drawable, 0, 0, this.lastWidth, this.lastHeight);
+        }
     }
 
     /**

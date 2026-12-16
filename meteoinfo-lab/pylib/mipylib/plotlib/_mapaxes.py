@@ -514,6 +514,17 @@ class MapAxes2D(Axes2D):
             islayer = True
 
         visible = kwargs.pop('visible', True)
+        #Label options: geoshow(..., labelfield='NAME', fontname=..., fontsize=...,
+        #yoffset=..., labelcolor=...)
+        labelfield = kwargs.pop('labelfield', None)
+        label_kwargs = {}
+        for key in ('fontname', 'fontsize', 'bold', 'xoffset', 'yoffset',
+                    'avoidcoll', 'decimals'):
+            if key in kwargs and (labelfield is not None):
+                label_kwargs[key] = kwargs.pop(key)
+        labelcolor = kwargs.pop('labelcolor', None)
+        if labelcolor is not None:
+            label_kwargs['color'] = labelcolor
         if islayer:
             layer.visible = visible
             xshift = kwargs.pop('xshift', 0)
@@ -554,7 +565,10 @@ class MapAxes2D(Axes2D):
             graphics.setVisible(visible)
             self.stale = True
             self._axes.setAutoExtent()
-            return GeoGraphicCollection(graphics)
+            result = GeoGraphicCollection(graphics)
+            if visible and labelfield is not None:
+                result.addlabels(labelfield, **label_kwargs)
+            return result
         else:
             if isinstance(args[0], Graphic):
                 graphic = args[0]

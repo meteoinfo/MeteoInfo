@@ -515,6 +515,15 @@ public class GraphicCollection extends Graphic implements Iterator {
     }
 
     /**
+     * Number of graphics that contribute to the collection extent (the
+     * graphics without {@link Graphic#isIgnoreExtent()}).
+     * @return Graphic number
+     */
+    public int getExtentGraphicNum() {
+        return this.extentGraphicNum;
+    }
+
+    /**
      * Update transform
      */
     public void updateTransform() {

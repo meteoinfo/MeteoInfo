@@ -48,7 +48,14 @@ class Figure(JFigure, _FigureBase):
 
         facecolor = plotutil.getcolor(facecolor)
         if kwargs.has_key('bgcolor'):
-            facecolor = plotutil.getcolor(kwargs.pop('bgcolor'))
+            bgcolor = kwargs.pop('bgcolor')
+            #bgcolor=None means "keep the default background" (the example
+            #scripts use figure(bgcolor=None, newfig=False) to add to the
+            #current figure without changing its background)
+            if bgcolor is not None:
+                facecolor = plotutil.getcolor(bgcolor)
+        if facecolor is None:
+            facecolor = plotutil.getcolor('w')
         self.setBackground(plotutil.getcolor(facecolor))
         self.axes = []
         self.current_axes = -1

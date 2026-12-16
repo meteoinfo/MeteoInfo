@@ -7,12 +7,14 @@
 # -----------------------------------------------------
 
 from org.meteoinfo.chart.graphic import GraphicFactory
-from org.meteoinfo.chart import AspectType
+from org.meteoinfo.chart import AspectType, GridLabelPosition
 from org.meteoinfo.geometry.legend import BreakTypes, BarBreak, LegendManage
 from org.meteoinfo.geo.layer import LayerTypes
 from org.meteoinfo.geo.io import GraphicUtil
 from org.meteoinfo.geometry import GeometryType, Extent
+from org.meteoinfo.geometry import Geometry, LineString, MultiLineString, Polygon, MultiPolygon
 from org.meteoinfo.chart.graphic import Graphic, GraphicCollection, ModelGraphic
+from org.meteoinfo.chart.graphic import GeoGraphicCollection as JGeoGraphicCollection
 from org.meteoinfo.chart.jogl import Axes as JAxes, GLForm, JOGLUtil
 from org.meteoinfo.chart.jogl import MapAxes as JMapAxes, EarthAxes as JEarthAxes, \
     PieAxes as JPolarAxes
@@ -62,6 +64,7 @@ from org.meteoinfo.geo.layer import MapLayer
 from java.util import HashMap
 import math
 from mipylib.geolib.milayer import MILayer, MIXYListData
+from mipylib.geolib._graphic import GeoGraphicCollection
 from .graphic import Line, Artist, Polygon, PointCollection, LineCollection, PolyCollection
 from ..numeric.spatial import transform
 from ._axes2d import Axes2D, PolarAxes2D
@@ -173,8 +176,9 @@ class Axes(object):
         if not axison is None:
             axis = axison
         if not axis:
+            #axison only hides the axis lines, ticks and labels; the plot box
+            #frame stays (use frameon=False to hide it)
             self._axes.setDrawBase(False)
-            self._axes.setBoxed(False)
             self._axes.setDisplayXY(False)
             self._axes.setDisplayZ(False)
         frameon = kwargs.pop('frameon', None)
@@ -1462,8 +1466,12 @@ class Axes(object):
         :param kwargs: *kwargs* are used to set the grid line properties.
         """
         gridline = self._axes.getGridLine()
-        if b is None and len(kwargs) == 0:
-            b = not gridline.isDrawZLine()
+        if b is None:
+            if len(kwargs) == 0:
+                b = not gridline.isDrawXLine()
+            else:
+                #kwargs are supplied: assume the grid should be shown
+                b = True
 
         axis = kwargs.pop('axis', 'all')
         if b is not None:
@@ -1492,6 +1500,25 @@ class Axes(object):
         if not linestyle is None:
             linestyle = plotutil.getlinestyle(linestyle)
             gridline.setStyle(linestyle)
+
+        #Map graticule labels
+        if hasattr(gridline, 'setLabelVisible'):
+            tickvisible = kwargs.pop('tickvisible', None)
+            if not tickvisible is None:
+                gridline.setLabelVisible(tickvisible)
+            tickposition = kwargs.pop('tickposition', None)
+            if not tickposition is None:
+                tickposition = GridLabelPosition.valueOf(tickposition.upper())
+                gridline.setLabelPosition(tickposition)
+            tickcolor = kwargs.pop('tickcolor', None)
+            if not tickcolor is None:
+                gridline.setLabelColor(plotutil.getcolor(tickcolor))
+            tickfont = kwargs.pop('tickfont', None)
+            if tickfont is not None:
+                gridline.setLabelFont(plotutil.getfont(tickfont))
+            else:
+                #Use the axes tick font (e.g. axesm(tickfontsize=12))
+                gridline.setLabelFont(self._axes.getXAxis().getTickLabelFont())
 
         self.stale = True
 
@@ -2927,8 +2954,14 @@ class Axes(object):
         fill_value = kwargs.pop('fill_value', -9999.0)
         xaxistype = None
         isrgb = False
+        isimage = False
+        imgdata = None
         if n <= 2:
-            if isinstance(args[0], (list, tuple)):
+            if isinstance(args[0], BufferedImage):
+                isimage = True
+                imgdata = args[0]
+                args = args[1:]
+            elif isinstance(args[0], (list, tuple)):
                 isrgb = True
                 rgbdata = args[0]
                 if isinstance(rgbdata[0], NDArray):
@@ -2959,7 +2992,11 @@ class Axes(object):
             x = args[0]
             y = args[1]
             arr = args[2]
-            if isinstance(arr, (list, tuple)):
+            if isinstance(arr, BufferedImage):
+                isimage = True
+                imgdata = arr
+                args = args[3:]
+            elif isinstance(arr, (list, tuple)):
                 isrgb = True
                 rgbdata = arr
             elif arr.ndim > 2:
@@ -2971,7 +3008,35 @@ class Axes(object):
         offset = kwargs.pop('offset', 0)
         zdir = kwargs.pop('zdir', 'z')
         interpolation = kwargs.pop('interpolation', None)
-        if isrgb:
+        #Map projection of the data: the image is reprojected to the map axes
+        #projection before it is drawn (as the 2D map axes imshow does)
+        proj = kwargs.pop('proj', None)
+        transform = kwargs.pop('transform', None)
+        if proj is None and transform is not None and not isinstance(transform, GeoTransform):
+            #`transform` is the data projection (the example scripts use this name)
+            proj = transform
+            transform = None
+        if proj is not None and not isimage and not isrgb and hasattr(self, 'projection'):
+            axes_proj = self.projection
+            if axes_proj is not None and not proj.equals(axes_proj):
+                arr, x, y = migeo.reproject(arr, x, y, fromproj=proj,
+                                            toproj=axes_proj)
+        if isimage:
+            #A buffered image is drawn as a textured image graphic. Its extent
+            #comes from the x/y arguments when they are given, or from the
+            #image size (pixel coordinates) otherwise.
+            if n >= 3:
+                xd = plotutil.getplotdata(x)
+                yd = plotutil.getplotdata(y)
+                xmin, xmax = float(xd.min()), float(xd.max())
+                ymin, ymax = float(yd.min()), float(yd.max())
+            else:
+                xmin, xmax = 0, imgdata.getWidth()
+                ymin, ymax = 0, imgdata.getHeight()
+            graphics = GraphicFactory.createImage(imgdata, xmin, xmax, ymin, ymax,
+                                                  offset, zdir, interpolation)
+            ls = None
+        elif isrgb:
             if isinstance(rgbdata, (list, tuple)):
                 rgbd = []
                 for d in rgbdata:
@@ -3019,8 +3084,11 @@ class Axes(object):
                                                   ls, offset, zdir, sepoint, interpolation)
                 
         visible = kwargs.pop('visible', True)
+        zorder = kwargs.pop('zorder', None)
+        if transform is not None:
+            graphics.setTransform(transform)
         if visible:
-            self.add_graphic(graphics)
+            self.add_graphic(graphics, zorder=zorder)
         return graphics
 
     def pcolor(self, *args, **kwargs):
@@ -5950,9 +6018,16 @@ class Axes(object):
             self.add_graphic(igraphic)
         return igraphic
 
-    def geoshow(self, layer, **kwargs):
+    def geoshow(self, *args, **kwargs):
         """
-        Plot a layer in 3D axes.
+        Plot a layer or a geometry in 3D axes.
+
+        Syntax:
+        --------
+            geoshow(shapefilename) - Displays the map data from a shape file.
+            geoshow(layer) - Displays the map data from a map layer.
+            geoshow(S) - Displays the vector geographic feature stored in S.
+            geoshow(lat, lon) - Displays the latitude and longitude vectors.
 
         :param layer: (*MILayer*) The layer to be plotted.
         :param ignore_extent: (*bool*) Whether the layer is ignored when the
@@ -5965,11 +6040,31 @@ class Axes(object):
         ls = kwargs.pop('symbolspec', None)
         offset = kwargs.pop('offset', 0)
         xshift = kwargs.pop('xshift', 0)
+        #Label options: geoshow(..., labelfield='NAME', fontname=..., fontsize=...,
+        #yoffset=..., labelcolor=...)
+        labelfield = kwargs.pop('labelfield', None)
+        label_kwargs = {}
+        for key in ('fontname', 'fontsize', 'bold', 'xoffset', 'yoffset',
+                    'avoidcoll', 'decimals'):
+            if key in kwargs and (labelfield is not None):
+                label_kwargs[key] = kwargs.pop(key)
+        labelcolor = kwargs.pop('labelcolor', None)
+        if labelcolor is not None:
+            label_kwargs['color'] = labelcolor
 
+        visible = kwargs.pop('visible', True)
+        zorder = kwargs.pop('zorder', None)
+
+        layer = args[0]
         if isinstance(layer, basestring):
             fn = layer
             encoding = kwargs.pop('encoding', None)
             layer = migeo.georead(fn, encoding)
+
+        if not isinstance(layer, MILayer):
+            #Graphic, geometry or (lat, lon): the same argument forms as the
+            #2D map axes geoshow
+            return self._geoshow_graphic(args, visible, zorder, **kwargs)
 
         layer = layer._layer
         if layer.getLayerType() == LayerTypes.VECTOR_LAYER:
@@ -6014,15 +6109,82 @@ class Axes(object):
         #they are the only graphic of the axes.
         graphics.setIgnoreExtent(kwargs.pop('ignore_extent', True))
 
-        visible = kwargs.pop('visible', True)
         if visible:
             if hasattr(self, 'projection'):
                 data_proj = kwargs.pop('transform', layer.getProjInfo())
                 transform = GeoTransform(data_proj, self.projection)
                 graphics.transform = transform
-            self.add_graphic(graphics)
+            self.add_graphic(graphics, zorder=zorder)
 
+        if isinstance(graphics, JGeoGraphicCollection):
+            #Return the wrapper with addlabels/movelabel methods, as the 2D
+            #map axes does
+            result = GeoGraphicCollection(graphics)
+            if visible and labelfield is not None:
+                result.addlabels(labelfield, **label_kwargs)
+            return result
         return graphics
+
+    def _geoshow_graphic(self, args, visible, zorder, **kwargs):
+        """
+        Display a Graphic, a geometry or (lat, lon) data in 3D axes. The
+        argument forms match the 2D map axes geoshow.
+        """
+        if isinstance(args[0], Graphic):
+            graphic = args[0]
+            displaytype = 'point'
+            stype = graphic.getGeometry().getGeometryType()
+            if stype == GeometryType.LINESTRING or stype == GeometryType.MULTILINESTRING:
+                displaytype = 'line'
+            elif stype == GeometryType.POLYGON or stype == GeometryType.MULTIPOLYGON:
+                displaytype = 'polygon'
+            lbreak, isunique = plotutil.getlegendbreak(displaytype, **kwargs)
+            graphic.setLegend(lbreak)
+        elif isinstance(args[0], Geometry):
+            shape = args[0]
+            displaytype = 'point'
+            if isinstance(shape, (LineString, MultiLineString)):
+                displaytype = 'line'
+            elif isinstance(shape, (Polygon, MultiPolygon)):
+                displaytype = 'polygon'
+            lbreak, isunique = plotutil.getlegendbreak(displaytype, **kwargs)
+            graphic = Graphic(shape, lbreak)
+        elif len(args) == 2:
+            lat = args[0]
+            lon = args[1]
+            displaytype = kwargs.pop('displaytype', 'line')
+            if isinstance(lat, numbers.Number):
+                displaytype = 'point'
+            else:
+                if len(lat) == 1:
+                    displaytype = 'point'
+                if isinstance(lon, (list, tuple)):
+                    lon = np.array(lon)
+                if isinstance(lat, (list, tuple)):
+                    lat = np.array(lat)
+            lbreak, isunique = plotutil.getlegendbreak(displaytype, **kwargs)
+            iscurve = kwargs.pop('iscurve', False)
+            if displaytype == 'point':
+                if isinstance(lon, NDArray):
+                    graphic = GraphicFactory.createPoints(lon._array, lat._array, lbreak)
+                else:
+                    graphic = GraphicFactory.createPoint(lon, lat, lbreak)
+            elif displaytype == 'polyline' or displaytype == 'line':
+                graphic = GraphicFactory.createLineString(lon._array, lat._array, lbreak, iscurve)
+            elif displaytype == 'polygon':
+                graphic = GraphicFactory.createPolygons(lon._array, lat._array, lbreak)
+            if graphic.getNumGraphics() == 1:
+                graphic = graphic.getGraphicN(0)
+        else:
+            raise ValueError('Invalid geoshow arguments')
+
+        if visible:
+            if hasattr(self, 'projection'):
+                data_proj = kwargs.pop('transform', migeo.projinfo())
+                transform = GeoTransform(data_proj, self.projection)
+                graphic.transform = transform
+            self.add_graphic(graphic, zorder=zorder)
+        return graphic
 
     def plot_layer(self, layer, **kwargs):
         """
@@ -7345,8 +7507,44 @@ class MapAxes(Axes):
         super(MapAxes, self).__init__(*args, **kwargs)
 
         projection = kwargs.pop('projection', None)
+        if projection is None:
+            #`projinfo` is the name used by the example scripts
+            projection = kwargs.pop('projinfo', None)
+        cutoff = kwargs.pop('cutoff', None)
         if not projection is None:
+            if not cutoff is None:
+                projection.setCutoff(cutoff)
             self._axes.setProjInfo(projection)
+        _boundaryprop = kwargs.pop('boundaryprop', None)
+        if not _boundaryprop is None:
+            _boundaryprop = plotutil.getlegendbreak('polygon', **_boundaryprop)[0]
+            self._axes.setBoundaryProp(_boundaryprop)
+
+    def set_xticks(self, locs):
+        """
+        Set x axis tick locations.
+        """
+        if self._axes.getProjInfo().isLonLat():
+            Axes.set_xticks(self, locs)
+        else:
+            gridline = self._axes.getGridLine()
+            if isinstance(locs, (NDArray, DimArray)):
+                locs = locs.aslist()
+            gridline.setLongitudeLocations(locs)
+            self.stale = True
+
+    def set_yticks(self, locs):
+        """
+        Set y axis tick locations.
+        """
+        if self._axes.getProjInfo().isLonLat():
+            Axes.set_yticks(self, locs)
+        else:
+            gridline = self._axes.getGridLine()
+            if isinstance(locs, (NDArray, DimArray)):
+                locs = locs.aslist()
+            gridline.setLatitudeLocations(locs)
+            self.stale = True
 
     def _set_plot(self, plot):
         """
@@ -7387,8 +7585,11 @@ class MapAxes(Axes):
         projection = self._axes.getProjInfo()
         if lonlat and projection is not None and not projection.isLonLat():
             from org.meteoinfo.projection import ProjectionUtil, ProjectionInfo
+            # Use the grid sampling overload: the 3-argument one only
+            # reprojects the two corners, which does not give the bounding
+            # box of a lon/lat rectangle under a nonlinear projection.
             extent = ProjectionUtil.getProjectionExtent(ProjectionInfo.LONG_LAT,
-                                                        projection, extent)
+                                                        projection, extent, 100)
         self._axes.setFixExtent(True)
         self._axes.setDrawExtent(extent)
         self.stale = True
@@ -7410,6 +7611,24 @@ class MapAxes(Axes):
         if not projection.isLonLat():
             x, y = migeo.project(x, y, toproj=projection)
         return Axes.data2pixel(self, x, y, z)
+
+    def masklayer(self, mask, graphics):
+        """
+        Mask layers.
+
+        :param mask: (*layer or polygon graphic*) Mask object.
+        :param graphics: (*list*) The graphics will be masked.
+        """
+        if isinstance(mask, MILayer):
+            mask = mask.get_graphics()
+        elif isinstance(mask, GeoGraphicCollection):
+            mask = mask._geographic
+        for graphic in graphics:
+            if isinstance(graphic, GeoGraphicCollection):
+                graphic = graphic._geographic
+            elif hasattr(graphic, '_graphic'):
+                graphic = graphic._graphic
+            graphic.setClipGraphic(mask)
 
 class EarthAxes(Axes):
     """

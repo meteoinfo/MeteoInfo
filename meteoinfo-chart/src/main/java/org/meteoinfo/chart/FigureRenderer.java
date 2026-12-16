@@ -83,8 +83,14 @@ public class FigureRenderer implements GLEventListener {
             return;
         }
 
-        float[] rgba = this.chart.getBackground().getRGBComponents(null);
-        this.gl.glClearColor(rgba[0], rgba[1], rgba[2], rgba[3]);
+        java.awt.Color background = this.chart.getBackground();
+        if (background != null) {
+            float[] rgba = background.getRGBComponents(null);
+            this.gl.glClearColor(rgba[0], rgba[1], rgba[2], rgba[3]);
+        } else {
+            //No figure background (transparent figure)
+            this.gl.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        }
         this.gl.glClear(GL2.GL_COLOR_BUFFER_BIT | GL2.GL_DEPTH_BUFFER_BIT
                 | GL2.GL_STENCIL_BUFFER_BIT);
 

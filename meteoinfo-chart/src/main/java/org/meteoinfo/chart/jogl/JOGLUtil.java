@@ -450,6 +450,7 @@ public class JOGLUtil {
         GLCapabilities caps = new GLCapabilities(glp);
         caps.setHardwareAccelerated(true);
         caps.setDoubleBuffered(false);
+        caps.setStencilBits(8);
         caps.setAlphaBits(8);
         caps.setRedBits(8);
         caps.setBlueBits(8);

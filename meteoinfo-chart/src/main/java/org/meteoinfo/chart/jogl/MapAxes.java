@@ -3,7 +3,13 @@ package org.meteoinfo.chart.jogl;
 import com.jogamp.opengl.GL;
 import com.jogamp.opengl.GL2;
 import org.joml.Vector3f;
+import org.joml.Vector2f;
 import org.meteoinfo.chart.ChartText;
+import org.meteoinfo.chart.GridLabelPosition;
+import java.awt.Color;
+import java.awt.Font;
+import org.meteoinfo.chart.axis.Axis;
+import org.meteoinfo.chart.axis.LonLatAxis;
 import org.meteoinfo.projection.GridLabel;
 import org.meteoinfo.chart.graphic.GraphicCollection;
 import org.meteoinfo.chart.graphic.GraphicProjectionUtil;
@@ -11,6 +17,9 @@ import org.meteoinfo.chart.geo.MapGridLine;
 import org.meteoinfo.chart.geo.MapGridLine3D;
 import org.meteoinfo.common.*;
 import org.meteoinfo.chart.graphic.Graphic;
+import org.meteoinfo.geometry.legend.PolygonBreak;
+import org.meteoinfo.geometry.Polygon;
+import org.meteoinfo.geometry.MultiPolygon;
 import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.Point;
@@ -19,9 +28,11 @@ import org.meteoinfo.projection.ProjectionInfo;
 
 import java.awt.geom.Rectangle2D;
 import java.util.List;
+import java.util.ArrayList;
 
 public class MapAxes extends Axes {
     private ProjectionInfo projInfo;
+    private Graphic boundary;
 
     /**
      * Constructor
@@ -40,6 +51,8 @@ public class MapAxes extends Axes {
         this.stretchToFill = false;
         this.gridLine = new MapGridLine3D();
         this.projInfo = projInfo;
+        this.updateAxisTypes();
+        this.updateBoundary();
         updateExtent();
     }
 
@@ -59,6 +72,235 @@ public class MapAxes extends Axes {
         this.projInfo = value;
         if (!projInfo.isLonLat())
             ((MapGridLine3D) this.gridLine).setProjInfo(projInfo);
+        this.updateAxisTypes();
+        this.updateBoundary();
+    }
+
+    /**
+     * A projected map that only holds map layers (which do not contribute to
+     * the automatic range) shows its whole projection domain, so e.g. the
+     * polar areas of a geostationary disc are not cut: the graphics extent is
+     * extended by the projection boundary extent.
+     */
+    @Override
+    protected Extent adjustAutoExtent(Extent extent) {
+        if (this.graphics.getExtentGraphicNum() == 0 && this.boundary != null) {
+            Extent be = this.boundary.getExtent();
+            double ew = extent.maxX - extent.minX;
+            double eh = extent.maxY - extent.minY;
+            double bw = be.maxX - be.minX;
+            double bh = be.maxY - be.minY;
+            //The map layers cover (nearly) the whole projection domain (a world
+            //map): show the complete domain so its edges (e.g. the polar areas
+            //of a geostationary disc) are not cut. A regional layer keeps its
+            //own extent (e.g. a regional map is not zoomed out to the world).
+            if (ew >= bw * 0.8 && eh >= bh * 0.8) {
+                extent = new Extent(Math.min(extent.minX, be.minX),
+                        Math.max(extent.maxX, be.maxX),
+                        Math.min(extent.minY, be.minY),
+                        Math.max(extent.maxY, be.maxY));
+            }
+        }
+        return extent;
+    }
+
+    /**
+     * Set the projection boundary graphic: the outline of the projected domain
+     * (e.g. the fan of a conic projection), drawn like the 2D map plot does.
+     */
+    private void updateBoundary() {
+        if (this.projInfo == null || this.projInfo.getBoundary() == null) {
+            this.boundary = null;
+            return;
+        }
+        PolygonBreak pb = new PolygonBreak();
+        pb.setOutlineSize(1.5f);
+        pb.setDrawFill(false);
+        this.boundary = new Graphic(this.projInfo.getBoundary(), pb);
+    }
+
+    /**
+     * Get the projection boundary graphic.
+     * @return Boundary graphic
+     */
+    public Graphic getBoundary() {
+        return this.boundary;
+    }
+
+    /**
+     * Set the projection boundary graphic.
+     * @param value Boundary graphic
+     */
+    public void setBoundary(Graphic value) {
+        this.boundary = value;
+    }
+
+    /**
+     * Set the projection boundary properties.
+     * @param pb Boundary polygon break
+     */
+    public void setBoundaryProp(PolygonBreak pb) {
+        if (this.boundary != null) {
+            this.boundary = new Graphic(this.boundary.getGeometry(), pb);
+        }
+    }
+
+    /**
+     * Fill the projection boundary (drawn below the map graphics, like the 2D
+     * map plot does).
+     * @param gl GL2
+     */
+    public void drawBoundaryFill(GL2 gl) {
+        if (this.boundary == null) {
+            return;
+        }
+        PolygonBreak pb = (PolygonBreak) this.boundary.getLegendBreak();
+        if (!pb.isDrawFill()) {
+            return;
+        }
+        PolygonBreak fpb = (PolygonBreak) pb.clone();
+        fpb.setDrawOutline(false);
+        gl.glDepthFunc(GL.GL_ALWAYS);
+        this.drawGraphics(gl, new Graphic(this.boundary.getGeometry(), fpb));
+        gl.glDepthFunc(GL.GL_LEQUAL);
+    }
+
+    /**
+     * Draw the projection boundary line (drawn above the map graphics).
+     * @param gl GL2
+     */
+    public void drawBoundary(GL2 gl) {
+        if (this.boundary == null) {
+            return;
+        }
+        PolygonBreak pb = (PolygonBreak) this.boundary.getLegendBreak().clone();
+        pb.setDrawFill(false);
+        gl.glDepthFunc(GL.GL_ALWAYS);
+        this.drawGraphics(gl, new Graphic(this.boundary.getGeometry(), pb));
+        gl.glDepthFunc(GL.GL_LEQUAL);
+    }
+
+    /**
+     * A lon/lat map labels its axes with longitude/latitude values such as
+     * "50°N" or "100°E". A projected map keeps the plain numeric labels of the
+     * projected coordinates; its axis labels are drawn from the map grid line.
+     */
+    private void updateAxisTypes() {
+        boolean lonlat = this.projInfo != null && this.projInfo.isLonLat();
+        if (lonlat) {
+            if (!(this.xAxis instanceof LonLatAxis)) {
+                this.xAxis = createLonLatAxis(this.xAxis, "Longitude", true);
+            }
+            if (!(this.yAxis instanceof LonLatAxis)) {
+                this.yAxis = createLonLatAxis(this.yAxis, "Latitude", false);
+            }
+        } else {
+            if (!(this.xAxis instanceof MapProjAxis)) {
+                this.xAxis = createProjAxis(this.xAxis, "Longitude", true, true);
+            }
+            if (!(this.yAxis instanceof MapProjAxis)) {
+                this.yAxis = createProjAxis(this.yAxis, "Latitude", false, false);
+            }
+        }
+    }
+
+    /**
+     * Create a longitude/latitude axis with the style of the source axis.
+     */
+    private static LonLatAxis createLonLatAxis(Axis source, String label, boolean longitude) {
+        LonLatAxis axis = new MapLonLatAxis(label, longitude);
+        copyAxisStyle(source, axis);
+        return axis;
+    }
+
+    /**
+     * Create an axis for a projected map whose ticks and labels are the
+     * longitude/latitude grid labels of the map grid line.
+     */
+    private Axis createProjAxis(Axis source, String label, boolean xAxis, boolean longitude) {
+        Axis axis = new MapProjAxis(label, xAxis, longitude);
+        copyAxisStyle(source, axis);
+        axis.setAutoTick(false);
+        return axis;
+    }
+
+    private static void copyAxisStyle(Axis from, Axis to) {
+        to.setTickLength(from.getTickLength());
+        to.setTickWidth(from.getTickWidth());
+        to.setTickColor(from.getTickColor());
+        to.setLineColor(from.getLineColor());
+        to.setLineWidth(from.getLineWidth());
+        to.setLineStyle(from.getLineStyle());
+        to.setTickLabelFont(from.getTickLabelFont());
+        to.setTickLabelColor(from.getTickLabelColor());
+        to.setDrawLabel(from.isDrawLabel());
+        to.setDrawTickLabel(from.isDrawTickLabel());
+        to.setDrawTickLine(from.isDrawTickLine());
+        to.setVisible(from.isVisible());
+        to.setAutoTick(from.isAutoTick());
+    }
+
+    /**
+     * Longitude/latitude axis whose tick labels use the axis tick label font
+     * and color. The jogl renderer draws the label texts itself, so the labels
+     * have to carry those 2-D style attributes.
+     */
+    private static class MapLonLatAxis extends LonLatAxis {
+        MapLonLatAxis(String label, boolean xAxis) {
+            super(label, xAxis);
+        }
+
+        @Override
+        public void updateTickLabels() {
+            super.updateTickLabels();
+            List<ChartText> labels = this.getTickLabels();
+            for (ChartText label : labels) {
+                label.setFont(this.getTickLabelFont());
+                label.setColor(this.getTickLabelColor());
+            }
+        }
+    }
+
+    /**
+     * Axis of a projected map: its tick locations and labels are the
+     * longitude/latitude grid labels of the map grid line. The generic axis
+     * drawing then shows the map labels with the same tick length, label gap
+     * and layout margins as the other plots.
+     */
+    private class MapProjAxis extends Axis {
+        private final boolean longitude;
+
+        MapProjAxis(String label, boolean xAxis, boolean longitude) {
+            super(label, xAxis);
+            this.longitude = longitude;
+        }
+
+        @Override
+        public void updateTickLabels() {
+            java.util.List<Double> locs = new java.util.ArrayList<>();
+            List<ChartText> tls = new java.util.ArrayList<>();
+            MapGridLine mgl = (MapGridLine) MapAxes.this.gridLine;
+            if (mgl != null) {
+                List<GridLabel> labels = this.longitude
+                        ? mgl.getLongitudeLabels() : mgl.getLatitudeLabels();
+                if (labels != null) {
+                    for (GridLabel gl : labels) {
+                        Coordinate p = gl.getCoord();
+                        double v = this.longitude ? p.x : p.y;
+                        if (v < this.minValue || v > this.maxValue) {
+                            continue;
+                        }
+                        locs.add(v);
+                        tls.add(new ChartText(gl.getLabString(), this.getTickLabelFont(),
+                                this.getTickLabelColor()));
+                    }
+                }
+            }
+            this.tickLocations.clear();
+            this.tickLocations.addAll(locs);
+            this.tickLabels.clear();
+            this.tickLabels.addAll(tls);
+        }
     }
 
     /**
@@ -107,7 +349,10 @@ public class MapAxes extends Axes {
         super.setDrawExtent(value);
 
         if (!this.projInfo.isLonLat()) {
-            ((MapGridLine3D) this.gridLine).setExtent(value);
+            //Use the normalized extent: the raw extent of a 2-D graphic has an
+            //artificial z range (Extent.asNonZero) which would place the grid
+            //lines outside the z clip range and hide them.
+            ((MapGridLine3D) this.gridLine).setExtent(this.drawExtent);
         }
     }
 
@@ -164,6 +409,264 @@ public class MapAxes extends Axes {
 
     @Override
     protected void drawAxis(GL2 gl) {
+        //Longitude/latitude labels are now the tick labels of the axes (see
+        //updateAxisTypes), so the generic axis drawing handles the tick length,
+        //the label gap and the layout margins for projected maps as well.
+        super.drawAxis(gl);
+        //Map graticule labels: grid(tickvisible=True) draws the lon/lat labels at
+        //the map boundary, also when the axes frame/labels are hidden
+        //(axison=False), as the 2D map plot does
+        if (!this.projInfo.isLonLat() && !this.displayXY) {
+            this.drawMapGridLabels(gl);
+        }
+    }
+
+    /**
+     * Draw the lon/lat labels of the map grid at the projected map boundary.
+     */
+    private void drawMapGridLabels(GL2 gl) {
+        MapGridLine mapGridLine = (MapGridLine) this.gridLine;
+        if (!mapGridLine.isLabelVisible()) {
+            return;
+        }
+        List<GridLabel> gLabels = mapGridLine.getGridLabels();
+        if (gLabels == null) {
+            return;
+        }
+        Font font = mapGridLine.getLabelFont();
+        Color color = mapGridLine.getLabelColor();
+        GridLabelPosition position = mapGridLine.getLabelPosition();
+        //Keep the labels from overlapping each other (like the 2D map plot)
+        List<Extent> extentList = new ArrayList<>();
+        Rectangle2D rect;
+        Extent labelExtent;
+        Vector2f sp;
+        float labX, labY, gap = 4.0f * this.dpiScale;
+        XAlign xa;
+        YAlign ya;
+        for (int i = 0; i < gLabels.size(); i++) {
+            GridLabel aGL = gLabels.get(i);
+            switch (position) {
+                case LEFT_BOTTOM:
+                    if (aGL.getLabDirection() == Direction.East
+                            || aGL.getLabDirection() == Direction.North) {
+                        continue;
+                    }
+                    break;
+                case LEFT_UP:
+                    if (aGL.getLabDirection() == Direction.East
+                            || aGL.getLabDirection() == Direction.South) {
+                        continue;
+                    }
+                    break;
+                case RIGHT_BOTTOM:
+                    if (aGL.getLabDirection() == Direction.Weast
+                            || aGL.getLabDirection() == Direction.North) {
+                        continue;
+                    }
+                    break;
+                case RIGHT_UP:
+                    if (aGL.getLabDirection() == Direction.Weast
+                            || aGL.getLabDirection() == Direction.South) {
+                        continue;
+                    }
+                    break;
+            }
+
+            Coordinate point = aGL.getCoord();
+            labX = (float) point.x;
+            labY = (float) point.y;
+            xa = XAlign.CENTER;
+            ya = YAlign.CENTER;
+            float xShift = 0.0f, yShift = 0.0f;
+            boolean onBoundary = false;
+            if (this.boundary != null) {
+                Vector2f dir = this.getOutwardDir(point.x, point.y);
+                if (dir != null) {
+                    float[] c = this.getBoundaryCenter();
+                    double pr = Math.sqrt((point.x - c[0]) * (point.x - c[0])
+                            + (point.y - c[1]) * (point.y - c[1]));
+                    double br = this.getBoundaryRadius(point.x, point.y);
+                    Extent be = this.boundary.getExtent();
+                    double bsize = Math.sqrt((be.maxX - be.minX) * (be.maxX - be.minX)
+                            + (be.maxY - be.minY) * (be.maxY - be.minY));
+                    if (br > 0 && Math.abs(br - pr) < bsize * 0.05) {
+                        //A border label whose anchor touches the projection
+                        //boundary is a tangency artifact (the grid line ends at
+                        //the domain edge, it does not cross the extent): skip
+                        //it, the grid line's end label is the boundary label
+                        if (aGL.isBorder()) {
+                            continue;
+                        }
+                        //The label is on (or just inside) the projection
+                        //boundary: snap it onto the boundary and push it
+                        //outwards along the radial direction, and align it so
+                        //its box clears the curved boundary
+                        labX = (float) (c[0] + br * dir.x);
+                        labY = (float) (c[1] + br * dir.y);
+                        if (dir.x > 0.35f) {
+                            xShift = gap;
+                            xa = XAlign.LEFT;
+                        } else if (dir.x < -0.35f) {
+                            xShift = -gap;
+                            xa = XAlign.RIGHT;
+                        }
+                        if (dir.y > 0.35f) {
+                            yShift = gap;
+                            ya = YAlign.BOTTOM;
+                        } else if (dir.y < -0.35f) {
+                            yShift = -gap;
+                            ya = YAlign.TOP;
+                        }
+                        onBoundary = true;
+                    }
+                }
+            }
+            if (!onBoundary) {
+                //Not on the projection boundary (e.g. at the extent frame): the
+                //label sits outside the map, on the side the grid line ends at
+                switch (aGL.getLabDirection()) {
+                    case South:
+                        yShift = -gap;
+                        ya = YAlign.TOP;
+                        break;
+                    case North:
+                        yShift = gap;
+                        ya = YAlign.BOTTOM;
+                        break;
+                    case Weast:
+                        xShift = -gap;
+                        xa = XAlign.RIGHT;
+                        break;
+                    case East:
+                        xShift = gap;
+                        xa = XAlign.LEFT;
+                        break;
+                }
+            }
+
+            this.updateTextRender(font);
+            rect = this.textRenderer.getBounds(aGL.getLabString());
+            sp = this.toScreen(labX, labY, 0.0f);
+            //Desired box of the text, relative to the anchor
+            float boxLeft = sp.x + xShift;
+            switch (xa) {
+                case CENTER:
+                    boxLeft -= rect.getWidth() * 0.5f;
+                    break;
+                case RIGHT:
+                    boxLeft -= rect.getWidth();
+                    break;
+            }
+            float boxBottom = sp.y + yShift;
+            switch (ya) {
+                case CENTER:
+                    boxBottom -= rect.getHeight() * 0.5f;
+                    break;
+                case TOP:
+                    boxBottom -= rect.getHeight();
+                    break;
+            }
+            labelExtent = new Extent(boxLeft, boxLeft + rect.getWidth(),
+                    boxBottom, boxBottom + rect.getHeight());
+            boolean draw = true;
+            for (int j = 0; j < extentList.size(); j++) {
+                Extent e = extentList.get(j);
+                if (labelExtent.minX < e.maxX && labelExtent.maxX > e.minX
+                        && labelExtent.minY < e.maxY && labelExtent.maxY > e.minY) {
+                    draw = false;
+                    break;
+                }
+            }
+            if (!draw) {
+                continue;
+            }
+            extentList.add(labelExtent);
+            //The text renderer draws the string with its top at the draw y
+            //(the bounds row origin is negative): draw with the bottom-left
+            //alignment and shift the draw point so the ink box bottom is at
+            //boxBottom
+            float drawY = boxBottom - (float) rect.getY();
+            this.drawString(gl, aGL.getLabString(), font, color, labX, labY, 0.0f,
+                    XAlign.LEFT, YAlign.BOTTOM, boxLeft - sp.x, drawY - sp.y);
+        }
+    }
+
+    /**
+     * Centre of the projection boundary extent.
+     */
+    private float[] getBoundaryCenter() {
+        Extent be = this.boundary.getExtent();
+        return new float[]{(float) ((be.minX + be.maxX) * 0.5),
+                (float) ((be.minY + be.maxY) * 0.5)};
+    }
+
+    /**
+     * Distance from the boundary centre to the projection boundary along the ray
+     * through (x, y), or -1 when there is no boundary or no crossing.
+     */
+    private double getBoundaryRadius(double x, double y) {
+        if (this.boundary == null) {
+            return -1;
+        }
+        float[] c = this.getBoundaryCenter();
+        double dx = x - c[0];
+        double dy = y - c[1];
+        double len = Math.sqrt(dx * dx + dy * dy);
+        if (len < 1.0e-6) {
+            return -1;
+        }
+        dx /= len;
+        dy /= len;
+        if (!(this.boundary.getGeometry() instanceof MultiPolygon)) {
+            return -1;
+        }
+        double tmax = -1;
+        for (Polygon poly : ((MultiPolygon) this.boundary.getGeometry()).getPolygons()) {
+            java.util.List<Coordinate> cs = poly.getOutLine();
+            for (int i = 0; i < cs.size() - 1; i++) {
+                Coordinate a = cs.get(i);
+                Coordinate b = cs.get(i + 1);
+                double ex = b.x - a.x;
+                double ey = b.y - a.y;
+                double denom = ex * dy - dx * ey;
+                if (Math.abs(denom) < 1.0e-12) {
+                    continue;
+                }
+                double t = (ex * (a.y - c[1]) - ey * (a.x - c[0])) / denom;
+                double u = (dx * (a.y - c[1]) - dy * (a.x - c[0])) / denom;
+                if (t > 0 && u >= 0 && u <= 1 && t > tmax) {
+                    tmax = t;
+                }
+            }
+        }
+        return tmax;
+    }
+
+    /**
+     * Outward unit direction of a point relative to the centre of the projection
+     * boundary, or null when there is no boundary.
+     */
+    private Vector2f getOutwardDir(double x, double y) {
+        if (this.boundary == null) {
+            return null;
+        }
+        Extent be = this.boundary.getExtent();
+        float cx = (float) ((be.minX + be.maxX) * 0.5);
+        float cy = (float) ((be.minY + be.maxY) * 0.5);
+        float dx = (float) x - cx;
+        float dy = (float) y - cy;
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len < 1.0e-6f) {
+            return null;
+        }
+        return new Vector2f(dx / len, dy / len);
+    }
+
+    /**
+     * Legacy projected map axis drawing, kept for reference (unused).
+     */
+    private void drawProjectedAxis(GL2 gl) {
         if (this.projInfo.isLonLat()) {
             super.drawAxis(gl);
         } else {
@@ -251,7 +754,7 @@ public class MapAxes extends Axes {
 
                 //Draw x axis label
                 ChartText label = this.xAxis.getLabel();
-                if (label != null) {
+                if (label != null && this.xAxis.isDrawLabel()) {
                     this.updateTextRender(label.getFont());
                     strWidth += this.tickSpace;
                     float angle = this.toScreenAngle(xMin, y, zMin, xMax, y, zMin);
@@ -327,7 +830,7 @@ public class MapAxes extends Axes {
 
                 //Draw y axis label
                 label = this.yAxis.getLabel();
-                if (label != null) {
+                if (label != null && this.yAxis.isDrawLabel()) {
                     this.updateTextRender(label.getFont());
                     strWidth += this.tickSpace;
                     float angle = this.toScreenAngle(x, yMin, zMin, x, yMax, zMin);

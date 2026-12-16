@@ -63,7 +63,11 @@ public class GraphicUtil {
      * @return Graphics
      */
     public static GraphicCollection layerToGraphics(VectorLayer layer, double offset, double xshift) {
-        GraphicCollection graphics = GraphicCollection.factory(layer.getGeometryType());
+        //A GeoGraphicCollection keeps the attribute table and the projection of
+        //the layer, so labels can be added by field name (addlabels/movelabel)
+        GeoGraphicCollection graphics = new GeoGraphicCollection();
+        graphics.setAttributeTable(layer.getAttributeTable());
+        graphics.setProjInfo(layer.getProjInfo());
         graphics.setFixZ(true);
         graphics.setZValue(offset);
         LegendScheme ls = layer.getLegendScheme();

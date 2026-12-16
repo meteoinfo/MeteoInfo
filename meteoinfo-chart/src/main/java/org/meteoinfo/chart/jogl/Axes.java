@@ -62,6 +62,7 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -219,6 +220,33 @@ public class Axes extends Plot {
 
     protected Map<Graphic, JOGLGraphicRender> renderMap = new HashMap<>();
     protected boolean alwaysUpdateBuffers = false;
+
+    /** Maximum number of image textures kept in the image texture cache. */
+    private static final int MAX_IMAGE_TEXTURES = 16;
+    /**
+     * Image textures keyed by the image object, in least-recently-used order,
+     * so an image drawn on several frames is uploaded only once. Entries are
+     * evicted (and their textures destroyed) beyond the maximum size and the
+     * whole cache is dropped when the GL context is lost.
+     */
+    private final Map<BufferedImage, Texture> imageTextureCache =
+            new LinkedHashMap<BufferedImage, Texture>(MAX_IMAGE_TEXTURES + 1, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<BufferedImage, Texture> eldest) {
+                    if (this.size() > MAX_IMAGE_TEXTURES) {
+                        Texture t = eldest.getValue();
+                        if (t != null) {
+                            try {
+                                t.destroy(gl);
+                            } catch (Exception e) {
+                                //The context may already be gone
+                            }
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+            };
 
     // </editor-fold>
     // <editor-fold desc="Constructor">
@@ -1900,6 +1928,16 @@ public class Axes extends Plot {
     }
 
     /**
+     * Adjust the automatic extent computed from the graphics. Subclasses may
+     * extend it (e.g. a projected map shows its whole projection domain).
+     * @param extent Extent
+     * @return Adjusted extent
+     */
+    protected Extent adjustAutoExtent(Extent extent) {
+        return extent;
+    }
+
+    /**
      * Add a graphic
      *
      * @param graphic Graphic
@@ -1912,7 +1950,7 @@ public class Axes extends Plot {
         }
         Extent ex = (Extent) this.graphics.getExtent().clone();
         ex.asNonZero();
-        this.graphicExtent = ex;
+        this.graphicExtent = this.adjustAutoExtent(ex);
         if (!fixExtent) {
             this.setAxesExtent((Extent) graphicExtent.clone());
             this.setDrawExtent((Extent) this.graphicExtent.clone());
@@ -1933,7 +1971,7 @@ public class Axes extends Plot {
         }
         Extent ex = (Extent) this.graphics.getExtent().clone();
         ex.asNonZero();
-        this.graphicExtent = ex;
+        this.graphicExtent = this.adjustAutoExtent(ex);
         if (!fixExtent) {
             this.setAxesExtent((Extent) graphicExtent.clone());
             this.setDrawExtent((Extent) this.graphicExtent.clone());
@@ -2170,6 +2208,33 @@ public class Axes extends Plot {
                 && extent.maxZ >= minZ && extent.minZ <= maxZ;
     }
 
+    /**
+     * Fill the axes area with its background color. The renderer calls this for
+     * every 2-D axes, also when the axes frame itself is hidden (axison=False),
+     * so facecolor/bgcolor always paints the axes box.
+     */
+    protected void drawBackground(GL2 gl) {
+        if (!this.is2D() || this.background == null) {
+            return;
+        }
+        float xMin, xMax, yMin, yMax, zMin;
+        xMin = this.transform.xRender(axesExtent.minX);
+        xMax = this.transform.xRender(axesExtent.maxX);
+        yMin = this.transform.yRender(axesExtent.minY);
+        yMax = this.transform.yRender(axesExtent.maxY);
+        zMin = this.transform.zRender(axesExtent.minZ);
+        float[] bg = this.background.getRGBComponents(null);
+        gl.glColor4f(bg[0], bg[1], bg[2], bg[3]);
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        gl.glBegin(GL2.GL_QUADS);
+        gl.glVertex3f(xMin, yMin, zMin);
+        gl.glVertex3f(xMax, yMin, zMin);
+        gl.glVertex3f(xMax, yMax, zMin);
+        gl.glVertex3f(xMin, yMax, zMin);
+        gl.glEnd();
+        gl.glEnable(GL.GL_DEPTH_TEST);
+    }
+
     protected void drawBase(GL2 gl) {
         if (is2D() && !this.xAxis.isVisible() && !this.yAxis.isVisible()) {
             // Both axes hidden: no plot base either.
@@ -2186,21 +2251,6 @@ public class Axes extends Plot {
         yMin = this.transform.yRender(axesExtent.minY);
         yMax = this.transform.yRender(axesExtent.maxY);
         zMin = this.transform.zRender(axesExtent.minZ);
-
-        //Fill the axes background (the figure background is drawn by the figure
-        //renderer, so the axes color must only cover the axes area)
-        if (is2D() && this.background != null) {
-            float[] bg = this.background.getRGBComponents(null);
-            gl.glColor4f(bg[0], bg[1], bg[2], bg[3]);
-            gl.glDisable(GL.GL_DEPTH_TEST);
-            gl.glBegin(GL2.GL_QUADS);
-            gl.glVertex3f(xMin, yMin, zMin);
-            gl.glVertex3f(xMax, yMin, zMin);
-            gl.glVertex3f(xMax, yMax, zMin);
-            gl.glVertex3f(xMin, yMax, zMin);
-            gl.glEnd();
-            gl.glEnable(GL.GL_DEPTH_TEST);
-        }
 
         float[] rgba = this.gridLine.getColor().getRGBComponents(null);
         gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -2344,6 +2394,35 @@ public class Axes extends Plot {
      */
     public Point2D dataToScreen(double x, double y) {
         return this.dataToScreen(x, y, 0.0);
+    }
+
+    /**
+     * Transform a canvas (AWT component) pixel coordinate to a data coordinate
+     * of the last rendered frame.
+     * <p>
+     * The input uses the AWT convention: origin at the top-left corner, y down
+     * and logical (component) pixels; the HiDPI surface scale is applied
+     * internally. The point is unprojected with the data camera matrices of the
+     * last frame, so the result follows the current view exactly (equal aspect,
+     * inverted axes, in-plane rotation). In a 3-D view the point is taken on the
+     * plane halfway through the depth range.
+     * </p>
+     *
+     * @param x X pixel coordinate (component space)
+     * @param y Y pixel coordinate (component space)
+     * @return Data coordinate, or null if the axes has not been drawn yet
+     */
+    public Point2D screenToData(double x, double y) {
+        if (!this.matricesValid || this.glu == null) {
+            return null;
+        }
+        double scale = this.surfaceScale > 0 ? this.surfaceScale : 1.0;
+        float px = (float) (x * scale);
+        float py = (float) (this.canvasHeight - y * scale);
+        float[] out = new float[4];
+        this.glu.gluUnProject(px, py, 0.5f, this.dataMvmatrix, 0,
+                this.dataProjmatrix, 0, this.viewport, 0, out, 0);
+        return new Point2D.Double(out[0], out[1]);
     }
 
     /**
@@ -2773,7 +2852,7 @@ public class Axes extends Plot {
         YAlign yAlign;
         Rectangle2D rect;
         float strWidth, strHeight;
-        if (this.displayXY) {
+        {
             if (this.angleY >= 90 && this.angleY < 270) {
                 y = yMax;
                 y1 = yMin;
@@ -2961,10 +3040,9 @@ public class Axes extends Plot {
     }
 
     protected void drawGridLine(GL2 gl) {
-        //Draw x/y grid line
-        if (this.displayXY) {
-            this.drawXYGridLine(gl);
-        }
+        //Draw x/y grid line (the grid is independent of the axes frame:
+        //grid(True) still draws the grid when axison=False)
+        this.drawXYGridLine(gl);
 
         //Draw z grid line
         if (this.displayZ) {
@@ -3589,8 +3667,7 @@ public class Axes extends Plot {
 
     Rectangle2D drawString(GL2 gl, ChartText text, float vx, float vy, float vz,
                            XAlign xAlign, YAlign yAlign, float xShift, float yShift) {
-        return drawString(gl, String.join("\n", text.getTexts()), text.getFont(), text.getColor(), vx,
-                vy, vz, xAlign, yAlign, xShift, yShift);
+        return drawString(gl, text, vx, vy, vz, xAlign, yAlign, 0.0f, xShift, yShift);
     }
 
     Rectangle2D drawString(GL2 gl, String str, Font font, Color color, float vx, float vy, float vz,
@@ -3936,14 +4013,257 @@ public class Axes extends Plot {
 
     Rectangle2D drawString(GL2 gl, ChartText text, float vx, float vy, float vz,
                            XAlign xAlign, YAlign yAlign, float angle) {
-        return drawString(gl, String.join("\n", text.getTexts()), text.getFont(), text.getColor(), vx, vy, vz, xAlign, yAlign, angle,
-                (float)text.getXShift(), (float)text.getYShift());
+        return drawString(gl, text, vx, vy, vz, xAlign, yAlign, angle, 0.0f, 0.0f);
     }
 
     Rectangle2D drawString(GL2 gl, ChartText text, float vx, float vy, float vz,
                            XAlign xAlign, YAlign yAlign, float angle, float xShift, float yShift) {
+        //Fill / neatline box of the text (bbox), like ChartText.draw of the 2D
+        //renderer. Drawn before the text so the glyphs stay on top.
+        if (text.isFill() || text.isDrawNeatline()) {
+            this.drawTextBox(gl, text, vx, vy, vz, xAlign, yAlign, angle,
+                    (float) text.getXShift() + xShift, (float) text.getYShift() + yShift);
+        }
         return drawString(gl, String.join("\n", text.getTexts()), text.getFont(), text.getColor(), vx, vy,
-                vz, xAlign, yAlign, angle, (float)text.getXShift() + xShift, (float)text.getYShift() + yShift);
+                vz, xAlign, yAlign, angle, (float) text.getXShift() + xShift,
+                (float) text.getYShift() + yShift);
+    }
+
+    /**
+     * Draw the fill and neatline box of a chart text (the bbox of the 2D
+     * ChartText.draw). The box is placed in the rotated screen frame of the
+     * text itself.
+     */
+    private void drawTextBox(GL2 gl, ChartText text, float vx, float vy, float vz,
+            XAlign xa, YAlign ya, float angle, float xs, float ys) {
+        String str = String.join("\n", text.getTexts());
+        Font font = text.getFont();
+        //The drawn content rectangle in the rotated screen frame (relative to
+        //the anchor), measured the same way the text is drawn: LaTeX uses its
+        //true formula size inside the icon padding, mixed strings the segment
+        //widths and multi-line strings the line heights.
+        Rectangle2D content = this.getTextContentRect(str, font, xa, ya,
+                5.0f * this.dpiScale);
+        float gap = text.getGap() * this.dpiScale;
+        Vector2f sc = this.toScreen(vx, vy, vz);
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        glu.gluOrtho2D(0, width, 0, height);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glTranslatef(sc.x, sc.y, 0.0f);
+        if (angle != 0) {
+            gl.glRotatef(angle, 0.0f, 0.0f, 1.0f);
+        }
+        float x0 = (float) content.getX() - gap + xs;
+        float y0 = (float) content.getY() - gap + ys;
+        float x1 = (float) (content.getX() + content.getWidth()) + gap + xs;
+        float y1 = (float) (content.getY() + content.getHeight()) + gap + ys;
+        if (text.isFill()) {
+            Color bg = text.getBackground();
+            if (bg == null) {
+                bg = Color.WHITE;
+            }
+            float[] rgba = bg.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glBegin(GL2.GL_QUADS);
+            gl.glVertex3f(x0, y0, 0.0f);
+            gl.glVertex3f(x1, y0, 0.0f);
+            gl.glVertex3f(x1, y1, 0.0f);
+            gl.glVertex3f(x0, y1, 0.0f);
+            gl.glEnd();
+        }
+        if (text.isDrawNeatline()) {
+            Color nc = text.getNeatlineColor();
+            if (nc == null) {
+                nc = Color.BLACK;
+            }
+            float[] rgba = nc.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glLineWidth(Math.max(1.0f, text.getNeatlineSize()) * this.dpiScale);
+            gl.glBegin(GL2.GL_LINE_LOOP);
+            gl.glVertex3f(x0, y0, 0.0f);
+            gl.glVertex3f(x1, y0, 0.0f);
+            gl.glVertex3f(x1, y1, 0.0f);
+            gl.glVertex3f(x0, y1, 0.0f);
+            gl.glEnd();
+        }
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
+    }
+
+    /**
+     * Measure a text block the same way drawString / drawLaTex / the mixing and
+     * multi-line paths place it: the width and height are the extents of the
+     * drawn text in the rotated screen frame. LaTeX strings use their icon size
+     * (including the padding), mixed strings the widths of their segments and
+     * multi-line strings the sum of the line heights.
+     */
+    private Dimension measureTextBlock(String str, Font font, float lineSpace) {
+        if (Draw.getStringType(str) == StringType.LATEX) {
+            return this.getLaTexDimension(str, font);
+        }
+        if (str.indexOf('\n') >= 0) {
+            String[] lines = str.split("\n", -1);
+            this.updateTextRender(font);
+            textRenderer.beginRendering(this.width, this.height);
+            double w = 0;
+            double h = 0;
+            for (String line : lines) {
+                Rectangle2D b = textRenderer.getBounds(line);
+                w = Math.max(w, b.getWidth());
+                h += b.getHeight();
+            }
+            textRenderer.endRendering();
+            if (lines.length > 1) {
+                h += lineSpace * (lines.length - 1);
+            }
+            return new Dimension((int) Math.ceil(w), (int) Math.ceil(h));
+        }
+        if (this.hasLatexSegment(str)) {
+            java.util.List<String> segs = Draw.splitMixingString(str);
+            double w = 0;
+            double h = 0;
+            int inset = Math.max(1, Math.round(5 * this.dpiScale));
+            this.updateTextRender(font);
+            textRenderer.beginRendering(this.width, this.height);
+            for (String s : segs) {
+                if (this.isLatexSegment(s)) {
+                    Dimension d = this.getLaTexDimension(s, font);
+                    w += Math.max(0, d.width - inset);
+                    h = Math.max(h, d.height);
+                } else {
+                    Rectangle2D b = textRenderer.getBounds(s);
+                    w += b.getWidth();
+                    h = Math.max(h, b.getHeight());
+                }
+            }
+            textRenderer.endRendering();
+            return new Dimension((int) Math.ceil(w), (int) Math.ceil(h));
+        }
+        this.updateTextRender(font);
+        textRenderer.beginRendering(this.width, this.height);
+        Rectangle2D b = textRenderer.getBounds(str);
+        textRenderer.endRendering();
+        return new Dimension((int) Math.ceil(b.getWidth()), (int) Math.ceil(b.getHeight()));
+    }
+
+    /**
+     * Get the drawn content rectangle of a text in the rotated screen frame,
+     * relative to the text anchor. The measurement mirrors the drawing code:
+     * LaTeX text is its true formula size inside the icon padding, mixed
+     * strings the segment widths and multi-line strings the line heights.
+     */
+    private Rectangle2D getTextContentRect(String str, Font font, XAlign xa, YAlign ya,
+            float lineSpace) {
+        if (Draw.getStringType(str) == StringType.LATEX) {
+            TeXFormula formula = new TeXFormula(str);
+            Font dpiFont = getDpiFont(font);
+            TeXIcon icon = formula.createTeXIcon(TeXConstants.STYLE_TEXT, dpiFont.getSize2D());
+            int inset = Math.max(1, Math.round(5 * this.dpiScale));
+            icon.setInsets(new Insets(inset, inset, inset, inset));
+            float iw = icon.getIconWidth();
+            float ih = icon.getIconHeight();
+            //Alignment offsets applied to the icon box by drawLaTex
+            float bx = 0.0f;
+            float by = 0.0f;
+            switch (xa) {
+                case CENTER:
+                    bx -= iw * 0.5f;
+                    break;
+                case RIGHT:
+                    bx -= iw;
+                    break;
+                default:
+                    break;
+            }
+            switch (ya) {
+                case CENTER:
+                    by -= ih * 0.5f;
+                    break;
+                case TOP:
+                    by -= ih;
+                    break;
+                default:
+                    break;
+            }
+            //Render the formula and use its real ink bounds: the formula box
+            //has empty ascender / descender space, so the mathematical size
+            //leaves the box off-center.
+            BufferedImage image = new BufferedImage(icon.getIconWidth(), icon.getIconHeight(),
+                    BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g2 = image.createGraphics();
+            icon.setForeground(Color.BLACK);
+            icon.paintIcon(null, g2, 0, 0);
+            g2.dispose();
+            if (ya == YAlign.CENTER) {
+                float inkCenter = this.getLatexInkCenterRow(image);
+                if (inkCenter > 0) {
+                    by -= inkCenter - ih * 0.5f;
+                }
+            }
+            int rMin = image.getHeight();
+            int rMax = -1;
+            int cMin = image.getWidth();
+            int cMax = -1;
+            for (int r = 0; r < image.getHeight(); r++) {
+                for (int c = 0; c < image.getWidth(); c++) {
+                    if ((image.getRGB(c, r) & 0xFF000000) != 0) {
+                        if (r < rMin) {
+                            rMin = r;
+                        }
+                        if (r > rMax) {
+                            rMax = r;
+                        }
+                        if (c < cMin) {
+                            cMin = c;
+                        }
+                        if (c > cMax) {
+                            cMax = c;
+                        }
+                    }
+                }
+            }
+            if (rMax >= 0) {
+                float x0 = bx + cMin;
+                float x1 = bx + cMax + 1;
+                float y0 = by + ih - rMax - 1;
+                float y1 = by + ih - rMin;
+                return new Rectangle2D.Double(x0, y0, x1 - x0, y1 - y0);
+            }
+            return new Rectangle2D.Double(bx + inset, by + inset,
+                    (float) icon.getTrueIconWidth(), (float) icon.getTrueIconHeight());
+        }
+        Dimension dim = this.measureTextBlock(str, font, lineSpace);
+        float w = (float) dim.getWidth();
+        float h = (float) dim.getHeight();
+        float bx = 0.0f;
+        float by = 0.0f;
+        switch (xa) {
+            case CENTER:
+                bx -= w * 0.5f;
+                break;
+            case RIGHT:
+                bx -= w;
+                break;
+            default:
+                break;
+        }
+        switch (ya) {
+            case CENTER:
+                by -= h * 0.5f;
+                break;
+            case TOP:
+                by -= h;
+                break;
+            default:
+                break;
+        }
+        return new Rectangle2D.Double(bx, by, w, h);
     }
 
     Rectangle2D drawString(GL2 gl, String str, Font font, Color color, float vx, float vy, float vz,
@@ -5019,6 +5339,84 @@ public class Axes extends Plot {
     }
 
     protected void drawGraphics(GL2 gl, Graphic graphic) {
+        //Masked graphics (Graphic.setClipGraphic, set by masklayer): draw the
+        //mask into the stencil buffer and clip the graphic to it.
+        if (!graphic.isClip()) {
+            this.drawGraphicsInternal(gl, graphic);
+            return;
+        }
+        this.beginClipGraphic(gl, graphic.getClipGraphic());
+        this.drawGraphicsInternal(gl, graphic);
+        this.endClipGraphic(gl);
+    }
+
+    /**
+     * Fill the clip graphic (polygons) into the stencil buffer, so the masked
+     * graphic is drawn only inside it.
+     */
+    private void beginClipGraphic(GL2 gl, Graphic clipGraphic) {
+        gl.glEnable(GL.GL_STENCIL_TEST);
+        gl.glClearStencil(0);
+        gl.glClear(GL.GL_STENCIL_BUFFER_BIT);
+        gl.glColorMask(false, false, false, false);
+        gl.glDepthMask(false);
+        gl.glDisable(GL.GL_DEPTH_TEST);
+        gl.glDisable(GL2.GL_POLYGON_OFFSET_FILL);
+        gl.glStencilFunc(GL.GL_ALWAYS, 1, 0xFF);
+        gl.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_REPLACE);
+        this.drawClipMask(gl, clipGraphic);
+        gl.glColorMask(true, true, true, true);
+        gl.glDepthMask(true);
+        gl.glEnable(GL.GL_DEPTH_TEST);
+        gl.glStencilFunc(GL.GL_EQUAL, 1, 0xFF);
+        gl.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_KEEP);
+    }
+
+    private void endClipGraphic(GL2 gl) {
+        gl.glDisable(GL.GL_STENCIL_TEST);
+    }
+
+    /**
+     * Draw the polygon children of a clip graphic into the stencil buffer.
+     */
+    private void drawClipMask(GL2 gl, Graphic graphic) {
+        if (graphic == null) {
+            return;
+        }
+        if (graphic instanceof GraphicCollection) {
+            GraphicCollection gc = (GraphicCollection) graphic;
+            for (int i = 0; i < gc.getNumGraphics(); i++) {
+                this.drawClipMask(gl, gc.getGraphicN(i));
+            }
+            return;
+        }
+        Geometry geom = graphic.getGeometry();
+        if (geom instanceof Polygon) {
+            this.drawClipPolygon(gl, (Polygon) geom);
+        } else if (geom instanceof MultiPolygon) {
+            for (Polygon poly : ((MultiPolygon) geom).getPolygons()) {
+                this.drawClipPolygon(gl, poly);
+            }
+        }
+    }
+
+    private void drawClipPolygon(GL2 gl, Polygon poly) {
+        try {
+            TessPolygon tessPolygon = new TessPolygon(poly);
+            gl.glBegin(GL2.GL_TRIANGLES);
+            for (Triangle triangle : tessPolygon.getTriangles()) {
+                for (Vector3f p : triangle.getPoints()) {
+                    gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y),
+                            this.transform.zRender(p.z));
+                }
+            }
+            gl.glEnd();
+        } catch (Exception e) {
+            //Ignore malformed polygons in the mask
+        }
+    }
+
+    protected void drawGraphicsInternal(GL2 gl, Graphic graphic) {
         if (graphic.getLegendBreak() instanceof ArrowLineBreak) {
             this.drawArrowLineGraphic(gl, graphic);
             return;
@@ -5484,8 +5882,12 @@ public class Axes extends Plot {
             gl.glLoadMatrixf(this.modelViewMatrix.get(mvb));
         }
         gl.glDepthFunc(GL.GL_ALWAYS);
-        for (Graphic lp : labelPoints) {
+        //Collision boxes of the labels already placed in this frame. The
+        //labels are laid out again on every frame, so the avoidance follows the
+        //current zoom level: crowded labels are skipped when zoomed out and
+        //show up again when zoomed in.
         java.util.List<Rectangle2D> usedRects = new java.util.ArrayList<>();
+        for (Graphic lp : labelPoints) {
             Geometry geom = lp.getGeometry();
             if (!(geom instanceof Point)) {
                 continue;
@@ -5520,17 +5922,36 @@ public class Axes extends Plot {
             float angle = lb.getAngle();
             float xs = lb.getXShift();
             float ys = lb.getYShift();
+            //Screen position where the label is drawn (3-D labels use the
+            //projected data point)
+            double labelZ = Double.isNaN(p.z) ? this.axesExtent.minZ : p.z;
+            Vector2f sc;
+            if (this.is2D()) {
+                sc = this.toScreen((float) p.x, (float) p.y, 0.0f);
+            } else {
+                sc = this.toScreen((float) this.transform.xRender(p.x),
+                        (float) this.transform.yRender(p.y),
+                        (float) this.transform.zRender(labelZ));
+            }
             if (ls != null && ls.isAvoidCollision()) {
                 this.updateTextRender(font);
                 textRenderer.beginRendering(this.width, this.height);
                 Rectangle2D tb = textRenderer.getBounds(text);
                 textRenderer.endRendering();
-                Vector2f sc2 = this.toScreen((float) p.x, (float) p.y, 0.0f);
-                double w = tb.getWidth() + 2.0;
-                double h = tb.getHeight() + 2.0;
-                double x0 = sc2.x + xs - w * 0.5;
-                double y0 = sc2.y + ys - h * 0.5;
-                Rectangle2D lr = new Rectangle2D.Double(x0, y0, w, h);
+                double tw = tb.getWidth();
+                double th = tb.getHeight();
+                //The text box of the label: drawString draws the text with its
+                //origin at (anchor + shift), shifting the anchor up by
+                //0.3 * height for YAlign.CENTER. tb is the glyph bounds relative
+                //to that origin (it may start below the baseline for descenders).
+                double x0 = sc.x + xs + tb.getX();
+                if (xa == XAlign.CENTER) {
+                    x0 -= tw * 0.5;
+                } else if (xa == XAlign.RIGHT) {
+                    x0 -= tw;
+                }
+                double y0 = sc.y + ys - th * 0.3 + tb.getY();
+                Rectangle2D lr = new Rectangle2D.Double(x0 - 1.0, y0 - 1.0, tw + 2.0, th + 2.0);
                 boolean cross = false;
                 for (Rectangle2D r : usedRects) {
                     if (r.intersects(lr)) {
@@ -5545,11 +5966,10 @@ public class Axes extends Plot {
             }
             if (!this.is2D()) {
                 // Keep the label in the contour plane in 3-D views
-                double zz = Double.isNaN(p.z) ? this.axesExtent.minZ : p.z;
                 this.updateTextRender(font);
                 float rx = (float) this.transform.xRender(p.x);
                 float ry = (float) this.transform.yRender(p.y);
-                float rz = (float) this.transform.zRender(zz);
+                float rz = (float) this.transform.zRender(labelZ);
                 Vector2f sp3 = this.toScreen(rx, ry, rz);
                 Color bgc = (ls != null && ls.isDrawShadow()) ? ls.getShadowColor() : null;
                 //Clip the 3-D label quads to the axes box so labels outside the
@@ -5925,11 +6345,25 @@ public class Axes extends Plot {
      * @return Length in data units
      */
     private float screenLengthToData(float x, float y, float ux, float uy, float pixels) {
+        float len = (float) Math.sqrt(ux * ux + uy * uy);
+        if (len < 1.0e-12f) {
+            return pixels;
+        }
+        //Probe with a step proportional to the data range: for projected maps
+        //(meters) a one unit step is far below one pixel, so its projected
+        //screen difference would be lost in the float precision and the symbol
+        //size (and its x/y ratio) would come out wrong.
+        float range = Math.max(Math.abs(this.transform.getXLength()),
+                Math.abs(this.transform.getYLength()));
+        float step = range > 0 ? range * 1.0e-2f : 1.0f;
+        float dux = ux / len * step;
+        float duy = uy / len * step;
         Vector2f p0 = this.toScreen(x, y, 0.0f);
-        Vector2f p1 = this.toScreen(x + ux, y + uy, 0.0f);
-        float d = (float) Math.sqrt((p1.x - p0.x) * (p1.x - p0.x)
-                + (p1.y - p0.y) * (p1.y - p0.y));
-        return d < 1.0e-5f ? pixels : pixels / d;
+        Vector2f p1 = this.toScreen(x + dux, y + duy, 0.0f);
+        float dx = p1.x - p0.x;
+        float dy = p1.y - p0.y;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        return d < 1.0e-5f ? pixels * step : pixels * step / d;
     }
 
     /**
@@ -6746,8 +7180,27 @@ public class Axes extends Plot {
     private void drawImage(GL2 gl, Graphic graphic) {
         Image ishape = (Image) graphic.getGeometry();
         BufferedImage image = ishape.getImage();
-        Texture texture = AWTTextureIO.newTexture(gl.getGLProfile(), image, true);
-        //Texture texture = this.imageCache.get(image);
+        Texture texture = this.imageTextureCache.get(image);
+        if (texture == null) {
+            BufferedImage key = image;
+            //A sub-image (BufferedImage.getSubimage) shares the raster of its
+            //parent image. The texture upload assumes the raster belongs to the
+            //image itself, so a sub-image is drawn as horizontal stripes;
+            //copying it to a standalone image fixes that.
+            int dataSize = image.getRaster().getDataBuffer().getSize();
+            int neededSize = image.getWidth() * image.getHeight()
+                    * image.getRaster().getNumDataElements();
+            if (dataSize > neededSize) {
+                int type = image.getType() == 0 ? BufferedImage.TYPE_INT_ARGB : image.getType();
+                BufferedImage copy = new BufferedImage(image.getWidth(), image.getHeight(), type);
+                java.awt.Graphics2D g2 = copy.createGraphics();
+                g2.drawImage(image, 0, 0, null);
+                g2.dispose();
+                image = copy;
+            }
+            texture = AWTTextureIO.newTexture(gl.getGLProfile(), image, true);
+            this.imageTextureCache.put(key, texture);
+        }
         int idTexture = texture.getTextureObject();
         java.util.List<Coordinate> coords = ishape.getCoords();
 
@@ -6774,18 +7227,18 @@ public class Axes extends Plot {
         gl.glTexParameteri(GL2.GL_TEXTURE_2D, GL2.GL_TEXTURE_MAG_FILTER, filter);
 
         // Draw image
+        // The image coordinates are given in the order bottom-left, bottom-right,
+        // top-right, top-left (see GraphicFactory.createImage). AWT textures keep
+        // the first image row at t = 1, so the bottom vertices use t = 1 and the
+        // top vertices t = 0.
         gl.glBegin(GL2.GL_QUADS);
         // Front Face
-        //gl.glTexCoord2f(0.0f, 0.0f);
         gl.glTexCoord2f(0.0f, 1.0f);
         gl.glVertex3f((float) coords.get(0).x, (float) coords.get(0).y, (float) coords.get(0).z);
-        //gl.glTexCoord2f(1.0f, 0.0f);
         gl.glTexCoord2f(1.0f, 1.0f);
         gl.glVertex3f((float) coords.get(1).x, (float) coords.get(1).y, (float) coords.get(1).z);
-        //gl.glTexCoord2f(1.0f, 1.0f);
         gl.glTexCoord2f(1.0f, 0.0f);
         gl.glVertex3f((float) coords.get(2).x, (float) coords.get(2).y, (float) coords.get(2).z);
-        //gl.glTexCoord2f(0.0f, 1.0f);
         gl.glTexCoord2f(0.0f, 0.0f);
         gl.glVertex3f((float) coords.get(3).x, (float) coords.get(3).y, (float) coords.get(3).z);
         gl.glEnd();
@@ -6793,6 +7246,27 @@ public class Axes extends Plot {
         // Unbinding the texture
         gl.glBindTexture(GL2.GL_TEXTURE_2D, 0);
         gl.glDisable(GL2.GL_TEXTURE_2D);
+    }
+
+    /**
+     * Drop the cached image textures. Called when the GL context is lost or
+     * recreated, since the texture objects only exist in their own context.
+     *
+     * @param gl GL context used to destroy the textures, may be null
+     */
+    void clearImageTextureCache(GL2 gl) {
+        if (gl != null) {
+            for (Texture t : this.imageTextureCache.values()) {
+                if (t != null) {
+                    try {
+                        t.destroy(gl);
+                    } catch (Exception e) {
+                        //The context may already be gone
+                    }
+                }
+            }
+        }
+        this.imageTextureCache.clear();
     }
 
     private void drawImage(GL2 gl) throws IOException {

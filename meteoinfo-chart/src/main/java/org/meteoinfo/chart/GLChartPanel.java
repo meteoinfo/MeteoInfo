@@ -218,6 +218,10 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
         cap.setDoubleBuffered(doubleBuffered);
         cap.setSampleBuffers(sampleBuffers);
         cap.setNumSamples(numSamples);
+        //Masked graphics (masklayer / Graphic.setClipGraphic) are clipped with
+        //the stencil buffer; without one the stencil test always passes and the
+        //mask has no effect
+        cap.setStencilBits(8);
 
         return cap;
     }
@@ -739,26 +743,50 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                             this.repaintNew();
                         }
                     } else if (plot instanceof Axes) {
-                        //GL axes: map the dragged rectangle to data coordinates
+                        //GL axes: map the dragged rectangle through the data
+                        //camera matrices of the last frame, so the zoom range
+                        //matches the rectangle also with HiDPI scaling,
+                        //inverted axes or an in-plane rotation.
                         Axes glPlot = (Axes) plot;
-                        Rectangle2D ga = glPlot.getGraphArea();
-                        if (ga != null && ga.getWidth() > 0 && ga.getHeight() > 0) {
+                        java.awt.geom.Point2D dp1 = glPlot.screenToData(
+                                mouseDownPoint.x, mouseDownPoint.y);
+                        java.awt.geom.Point2D dp2 = glPlot.screenToData(
+                                mouseLastPos.x, mouseLastPos.y);
+                        if (dp1 != null && dp2 != null) {
                             Extent ext = glPlot.getDrawExtent();
-                            double fx1 = (mouseDownPoint.x - ga.getX()) / ga.getWidth();
-                            double fy1 = (mouseDownPoint.y - ga.getY()) / ga.getHeight();
-                            double fx2 = (mouseLastPos.x - ga.getX()) / ga.getWidth();
-                            double fy2 = (mouseLastPos.y - ga.getY()) / ga.getHeight();
-                            fx1 = Math.max(0.0, Math.min(1.0, fx1));
-                            fx2 = Math.max(0.0, Math.min(1.0, fx2));
-                            fy1 = Math.max(0.0, Math.min(1.0, fy1));
-                            fy2 = Math.max(0.0, Math.min(1.0, fy2));
-                            double x1 = ext.minX + Math.min(fx1, fx2) * ext.getWidth();
-                            double x2 = ext.minX + Math.max(fx1, fx2) * ext.getWidth();
-                            double y1 = ext.maxY - Math.max(fy1, fy2) * ext.getHeight();
-                            double y2 = ext.maxY - Math.min(fy1, fy2) * ext.getHeight();
+                            double loX = Math.min(ext.minX, ext.maxX);
+                            double hiX = Math.max(ext.minX, ext.maxX);
+                            double loY = Math.min(ext.minY, ext.maxY);
+                            double hiY = Math.max(ext.minY, ext.maxY);
+                            double x1 = Math.max(loX, Math.min(hiX, Math.min(dp1.getX(), dp2.getX())));
+                            double x2 = Math.max(loX, Math.min(hiX, Math.max(dp1.getX(), dp2.getX())));
+                            double y1 = Math.max(loY, Math.min(hiY, Math.min(dp1.getY(), dp2.getY())));
+                            double y2 = Math.max(loY, Math.min(hiY, Math.max(dp1.getY(), dp2.getY())));
                             glPlot.setDrawExtent(new Extent(x1, x2, y1, y2,
                                     ext.minZ, ext.maxZ));
                             this.repaint();
+                        } else {
+                            //No frame drawn yet: fall back to proportions of
+                            //the graph area
+                            Rectangle2D ga = glPlot.getGraphArea();
+                            if (ga != null && ga.getWidth() > 0 && ga.getHeight() > 0) {
+                                Extent ext = glPlot.getDrawExtent();
+                                double fx1 = (mouseDownPoint.x - ga.getX()) / ga.getWidth();
+                                double fy1 = (mouseDownPoint.y - ga.getY()) / ga.getHeight();
+                                double fx2 = (mouseLastPos.x - ga.getX()) / ga.getWidth();
+                                double fy2 = (mouseLastPos.y - ga.getY()) / ga.getHeight();
+                                fx1 = Math.max(0.0, Math.min(1.0, fx1));
+                                fx2 = Math.max(0.0, Math.min(1.0, fx2));
+                                fy1 = Math.max(0.0, Math.min(1.0, fy1));
+                                fy2 = Math.max(0.0, Math.min(1.0, fy2));
+                                double x1 = ext.minX + Math.min(fx1, fx2) * ext.getWidth();
+                                double x2 = ext.minX + Math.max(fx1, fx2) * ext.getWidth();
+                                double y1 = ext.maxY - Math.max(fy1, fy2) * ext.getHeight();
+                                double y2 = ext.maxY - Math.min(fy1, fy2) * ext.getHeight();
+                                glPlot.setDrawExtent(new Extent(x1, x2, y1, y2,
+                                        ext.minZ, ext.maxZ));
+                                this.repaint();
+                            }
                         }
                     }
                 }
@@ -866,9 +894,12 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                 if (plot != null) {
                     if (plot instanceof Axes) {
                         Axes glPlot = (Axes) plot;
-                        Dimension size = e.getComponent().getSize();
-                        float dx = (float) (x - this.mouseLastPos.x) / size.width;
-                        float dy = (float) (this.mouseLastPos.y - y) / size.height;
+                        //Pan by the plot box, not the whole component, so the
+                        //map follows the mouse one to one
+                        Rectangle2D ga = glPlot.getPositionArea(
+                                new Rectangle2D.Double(0, 0, this.getWidth(), this.getHeight()));
+                        float dx = (float) (x - this.mouseLastPos.x) / (float) ga.getWidth();
+                        float dy = (float) (this.mouseLastPos.y - y) / (float) ga.getHeight();
                         Extent extent = glPlot.getDrawExtent();
                         float rotation = glPlot.getAngleY();
                         if (rotation < 90 || rotation > 270) {
@@ -956,9 +987,12 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                         Axes glPlot = (Axes) plot;
                         if (SwingUtilities.isLeftMouseButton(e)) {
                             if (e.isShiftDown()) {
-                                Dimension size = e.getComponent().getSize();
-                                float dx = (float) (x - this.mouseLastPos.x) / size.width;
-                                float dy = (float) (this.mouseLastPos.y - y) / size.height;
+                                //Pan by the plot box, not the whole component,
+                                //so the map follows the mouse one to one
+                                Rectangle2D ga = glPlot.getPositionArea(
+                                        new Rectangle2D.Double(0, 0, this.getWidth(), this.getHeight()));
+                                float dx = (float) (x - this.mouseLastPos.x) / (float) ga.getWidth();
+                                float dy = (float) (this.mouseLastPos.y - y) / (float) ga.getHeight();
                                 Extent extent = glPlot.getDrawExtent();
                                 float rotation = glPlot.getAngleY();
                                 if (rotation < 90 || rotation > 270) {

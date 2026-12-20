@@ -590,6 +590,33 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
             return;
         }
 
+        if (this.chart != null && this.chart.containsGLPlot()) {
+            //An OpenGL chart is rendered by the GL canvas, not by the Java2D
+            //mapBitmap: use the same refresh as an interactive redraw. When
+            //called from a script thread wait for the EDT so the frame is
+            //complete before the caller changes the data again (animation):
+            //otherwise the data update races with the asynchronous repaint
+            //and the frames flicker / mix old and new data.
+            Runnable refresh = new Runnable() {
+                @Override
+                public void run() {
+                    repaintNew();
+                }
+            };
+            if (SwingUtilities.isEventDispatchThread()) {
+                refresh.run();
+            } else {
+                try {
+                    SwingUtilities.invokeAndWait(refresh);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    ex.printStackTrace();
+                }
+            }
+            return;
+        }
+
         int width, height;
         if (this.chartSize != null) {
             height = this.chartSize.height;

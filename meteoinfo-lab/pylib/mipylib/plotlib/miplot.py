@@ -2132,7 +2132,7 @@ def clabel(layer, **kwargs):
     draw_if_interactive()
 
 
-@_copy_docstring_and_deprecators(MapAxes2D.webmap)
+@_copy_docstring_and_deprecators(MapAxes.webmap)
 def webmap(provider='OpenStreetMap', zorder=0):
     layer = g_axes.webmap(provider, zorder)
     draw_if_interactive()

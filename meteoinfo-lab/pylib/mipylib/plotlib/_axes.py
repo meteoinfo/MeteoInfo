@@ -176,14 +176,15 @@ class Axes(object):
         if not axison is None:
             axis = axison
         if not axis:
-            #axison only hides the axis lines, ticks and labels; the plot box
-            #frame stays (use frameon=False to hide it)
+            #axis=False hides the whole axes decoration: axis lines, ticks,
+            #labels and the plot box frame
             self._axes.setDrawBase(False)
             self._axes.setDisplayXY(False)
             self._axes.setDisplayZ(False)
+            self._axes.setBoxed(False)
         frameon = kwargs.pop('frameon', None)
         if not frameon is None:
-            #Only the plot box frame remains when the axis is turned off
+            #frameon can turn the plot box frame on/off independently
             self._axes.setBoxed(frameon)
 
     def _set_plot(self, plot):
@@ -1577,6 +1578,9 @@ class Axes(object):
         styles = []
         xaxistype = None
         isxylistdata = False
+        #Map projection transform of the data: transform=ProjectionInfo or
+        #GeoTransform (projected to the map axes projection at draw time)
+        transform = kwargs.pop('transform', None)
         if len(args) == 1:
             ydata = np.array(args[0])
             if isinstance(ydata, DimArray):
@@ -1746,6 +1750,19 @@ class Axes(object):
                     graphic.setAntiAlias(antialias)
             else:
                 graphics.setAntiAlias(antialias)
+
+        if transform is not None:
+            if not isinstance(transform, GeoTransform):
+                if hasattr(self, 'projection') and self.projection is not None:
+                    transform = GeoTransform(transform, self.projection)
+                else:
+                    transform = None
+            if transform is not None:
+                if isinstance(graphics, list):
+                    for graphic in graphics:
+                        graphic.setTransform(transform)
+                else:
+                    graphics.setTransform(transform)
 
         zorder = kwargs.pop('zorder', None)
         if isinstance(graphics, list):
@@ -2760,6 +2777,18 @@ class Axes(object):
         else:
             igraphic = GraphicFactory.createContourLines(x.asarray(), y.asarray(), a.asarray(), offset, zdir, ls, smooth)
 
+        #Map projection transform of the data: transform=ProjectionInfo or
+        #GeoTransform (projected to the map axes projection at draw time)
+        transform = kwargs.pop('transform', None)
+        if transform is not None:
+            if not isinstance(transform, GeoTransform):
+                if hasattr(self, 'projection') and self.projection is not None:
+                    transform = GeoTransform(transform, self.projection)
+                else:
+                    transform = None
+            if transform is not None:
+                igraphic.setTransform(transform)
+
         lighting = kwargs.pop('lighting', None)
         if not lighting is None:
             igraphic.setUsingLight(lighting)
@@ -2767,6 +2796,8 @@ class Axes(object):
         visible = kwargs.pop('visible', True)
         if visible:
             self.add_graphic(igraphic)
+            #The contours set the axes range (like the 2-D map axes)
+            self.set_draw_extent(igraphic.getExtent())
         return igraphic
 
     def clabel(self, layer, **kwargs):
@@ -2906,16 +2937,36 @@ class Axes(object):
         order = kwargs.pop('order', None)
         if order is None:
             order = kwargs.pop('zorder', None)
-        if zdir == 'xy':
+        #Map projection transform of the data: transform=ProjectionInfo or
+        #GeoTransform (projected to the map axes projection at draw time)
+        transform = kwargs.pop('transform', None)
+        if transform is not None:
+            #Projected contour polygons are clipped to the projection domain,
+            #which can split a polygon into several parts: use the multi polygon
+            #graphics (the PolygonGraphicCollection of the 3D contours only
+            #holds single polygons and cannot be transformed)
+            igraphic = GraphicFactory.createContourPolygons(x.asarray(), y.asarray(), a.asarray(), ls, smooth)
+        elif zdir == 'xy':
             sepoint = kwargs.pop('sepoint', [0,0,1,1])
             igraphic = GraphicFactory.createContourPolygons(x.asarray(), y.asarray(), a.asarray(), offset, zdir, ls, smooth, \
                 sepoint)
         else:
             igraphic = GraphicFactory.createContourPolygons(x.asarray(), y.asarray(), a.asarray(), offset, zdir, ls, smooth)
 
+        if transform is not None:
+            if not isinstance(transform, GeoTransform):
+                if hasattr(self, 'projection') and self.projection is not None:
+                    transform = GeoTransform(transform, self.projection)
+                else:
+                    transform = None
+            if transform is not None:
+                igraphic.setTransform(transform)
+
         visible = kwargs.pop('visible', True)
         if visible:
             self.add_graphic(igraphic, zorder=order)
+            #The contours set the axes range (like the 2-D map axes)
+            self.set_draw_extent(igraphic.getExtent())
         return igraphic
 
     def imshow(self, *args, **kwargs):
@@ -3043,7 +3094,12 @@ class Axes(object):
                     rgbd.append(d.asarray())
                 rgbdata = rgbd
             else:
-                rgbdata = rgbdata.asarray()
+                #A 3-D RGB array [ny, nx, 3]: the image factory takes the
+                #r/g/b channels as a list of arrays
+                rgbd = []
+                for i in range(rgbdata.shape[2]):
+                    rgbd.append(rgbdata[:, :, i].asarray())
+                rgbdata = rgbd
             x = plotutil.getplotdata(x)
             y = plotutil.getplotdata(y)
             graphics = GraphicFactory.createImage(x, y, rgbdata, offset, zdir, interpolation)
@@ -3087,8 +3143,16 @@ class Axes(object):
         zorder = kwargs.pop('zorder', None)
         if transform is not None:
             graphics.setTransform(transform)
+        #Clip the image to the projection domain (e.g. the conic fan), as the
+        #2D map plot clips its graphics to the map boundary
+        if hasattr(self._axes, 'getBoundary'):
+            boundary = self._axes.getBoundary()
+            if boundary is not None:
+                graphics.setClipGraphic(boundary)
         if visible:
             self.add_graphic(graphics, zorder=zorder)
+            #The image sets the axes range (like the 2-D map axes' imshow)
+            self.set_draw_extent(graphics.getExtent())
         return graphics
 
     def pcolor(self, *args, **kwargs):
@@ -3136,6 +3200,17 @@ class Axes(object):
         antialias = kwargs.pop('antialias', None)
         if antialias is not None:
             graphics.setAntiAlias(antialias)
+        #Map projection transform of the data: transform=ProjectionInfo or
+        #GeoTransform (projected to the map axes projection at draw time)
+        transform = kwargs.pop('transform', None)
+        if transform is not None:
+            if not isinstance(transform, GeoTransform):
+                if hasattr(self, 'projection') and self.projection is not None:
+                    transform = GeoTransform(transform, self.projection)
+                else:
+                    transform = None
+            if transform is not None:
+                graphics.setTransform(transform)
 
         visible = kwargs.pop('visible', True)
         if visible:
@@ -4301,8 +4376,10 @@ class Axes(object):
         if antialias is not None:
             igraphic.setAntiAlias(antialias)
 
+        visible = kwargs.pop('visible', True)
         zorder = kwargs.pop('zorder', None)
-        self.add_graphic(igraphic, zorder=zorder)
+        if visible:
+            self.add_graphic(igraphic, zorder=zorder)
 
         return igraphic
 
@@ -6105,9 +6182,10 @@ class Axes(object):
         if not lighting is None:
             graphics.setUsingLight(lighting)
 
-        #Map layers do not expand the automatic axes range (xlim/ylim) unless
-        #they are the only graphic of the axes.
-        graphics.setIgnoreExtent(kwargs.pop('ignore_extent', True))
+        #Map layers take part in the automatic axes range like the 2-D map
+        #axes: the data plots (contourf/imshow/pcolor) then set their own
+        #extent explicitly (see set_draw_extent in those methods)
+        graphics.setIgnoreExtent(kwargs.pop('ignore_extent', False))
 
         if visible:
             if hasattr(self, 'projection'):
@@ -7565,6 +7643,32 @@ class MapAxes(Axes):
     def projection(self):
         return self._axes.getProjInfo()
 
+    def add_circle(self, xy, radius=5, **kwargs):
+        """
+        Add a circle patch
+
+        :param xy: (*tuple*) Center point (x, y), longitude/latitude by default.
+        :param radius: (*float*) Radius.
+        :param kwargs: The polygon legend keywords, e.g. ``facecolor``,
+            ``edgecolor``, ``alpha``, ``linewidth``.
+
+        :returns: The added graphic.
+        """
+        if not kwargs.has_key('facecolor'):
+            kwargs['facecolor'] = None
+        lbreak, isunique = plotutil.getlegendbreak('polygon', **kwargs)
+        from org.meteoinfo.geometry import GeometryUtil
+        circle = GeometryUtil.createCircleShape(float(xy[0]), float(xy[1]), float(radius))
+        projection = self._axes.getProjInfo()
+        if projection is not None and not projection.isLonLat():
+            #projectClipShape does not handle the circle geometry, so project
+            #the circle explicitly (same as the 2-D map axes would do)
+            from org.meteoinfo.projection import ProjectionUtil
+            circle = ProjectionUtil.projectShape(circle, migeo.projinfo(), projection)
+        graphic = Graphic(circle, lbreak)
+        self.add_graphic(graphic)
+        return graphic
+
     def axis(self, limits=None, lonlat=True):
         """
         Sets the min and max of the x and y map axes, with
@@ -7629,6 +7733,32 @@ class MapAxes(Axes):
             elif hasattr(graphic, '_graphic'):
                 graphic = graphic._graphic
             graphic.setClipGraphic(mask)
+
+    def webmap(self, provider='OpenStreetMap', zorder=0):
+        """
+        Add a new web map layer.
+
+        :param provider: (*string*) Web map provider.
+        :param zorder: (*int*) Layer order.
+
+        :returns: Web map layer
+        """
+        from org.meteoinfo.chart.graphic import WebMapImage
+        from org.meteoinfo.data.mapdata.webmap import WebMapProvider, DefaultTileFactory, TileFactoryInfo
+        graphic = WebMapImage()
+        if isinstance(provider, TileFactoryInfo):
+            tf = DefaultTileFactory(provider)
+            graphic.setTileFactory(tf)
+        elif isinstance(provider, basestring):
+            provider = WebMapProvider.valueOf(provider)
+            graphic.setWebMapProvider(provider)
+        else:
+            graphic.setWebMapProvider(provider)
+        #The web map is a background layer: it does not take part in the
+        #automatic axes extent (like the 2-D map axes)
+        graphic.setIgnoreExtent(True)
+        self.add_graphic(graphic, zorder=zorder)
+        return graphic
 
 class EarthAxes(Axes):
     """

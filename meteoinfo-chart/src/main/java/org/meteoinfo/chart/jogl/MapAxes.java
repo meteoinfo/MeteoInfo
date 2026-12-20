@@ -25,6 +25,8 @@ import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.Point;
 import org.meteoinfo.projection.ProjectionUtil;
 import org.meteoinfo.projection.ProjectionInfo;
+import org.meteoinfo.projection.Reproject;
+import org.meteoinfo.projection.KnownCoordinateSystems;
 
 import java.awt.geom.Rectangle2D;
 import java.util.List;
@@ -125,6 +127,31 @@ public class MapAxes extends Axes {
      */
     public Graphic getBoundary() {
         return this.boundary;
+    }
+
+    /**
+     * Convert a data coordinate to the geographic position (lon/lat) for the
+     * web map tiles.
+     */
+    @Override
+    protected Coordinate getWebMapGeoPosition(Coordinate dataPosition) {
+        if (this.projInfo.isLonLat()) {
+            return dataPosition;
+        }
+        return Reproject.reprojectPoint(dataPosition, this.projInfo,
+                KnownCoordinateSystems.geographic.world.WGS1984);
+    }
+
+    /**
+     * Project a geographic position (lon/lat) to the axes data coordinate.
+     */
+    @Override
+    protected Coordinate getWebMapDataPosition(Coordinate geoPosition) {
+        if (this.projInfo.isLonLat()) {
+            return geoPosition;
+        }
+        return Reproject.reprojectPoint(geoPosition,
+                KnownCoordinateSystems.geographic.world.WGS1984, this.projInfo);
     }
 
     /**
@@ -480,6 +507,7 @@ public class MapAxes extends Axes {
             ya = YAlign.CENTER;
             float xShift = 0.0f, yShift = 0.0f;
             boolean onBoundary = false;
+            Vector2f normal = null;
             if (this.boundary != null) {
                 Vector2f dir = this.getOutwardDir(point.x, point.y);
                 if (dir != null) {
@@ -499,30 +527,34 @@ public class MapAxes extends Axes {
                             continue;
                         }
                         //The label is on (or just inside) the projection
-                        //boundary: snap it onto the boundary and push it
-                        //outwards along the radial direction, and align it so
-                        //its box clears the curved boundary
+                        //boundary: snap it onto the boundary, then place it
+                        //along the outward normal of the boundary (not the
+                        //radial from the boundary centre: for a non-convex
+                        //domain such as a conic fan the radial is far from the
+                        //normal, which would drift the label along the edge)
                         labX = (float) (c[0] + br * dir.x);
                         labY = (float) (c[1] + br * dir.y);
-                        if (dir.x > 0.35f) {
-                            xShift = gap;
-                            xa = XAlign.LEFT;
-                        } else if (dir.x < -0.35f) {
-                            xShift = -gap;
-                            xa = XAlign.RIGHT;
-                        }
-                        if (dir.y > 0.35f) {
-                            yShift = gap;
-                            ya = YAlign.BOTTOM;
-                        } else if (dir.y < -0.35f) {
-                            yShift = -gap;
-                            ya = YAlign.TOP;
-                        }
+                        normal = this.getBoundaryNormal(labX, labY);
                         onBoundary = true;
                     }
                 }
             }
-            if (!onBoundary) {
+            if (onBoundary && normal != null) {
+                if (normal.x > 0.35f) {
+                    xShift = gap;
+                    xa = XAlign.LEFT;
+                } else if (normal.x < -0.35f) {
+                    xShift = -gap;
+                    xa = XAlign.RIGHT;
+                }
+                if (normal.y > 0.35f) {
+                    yShift = gap;
+                    ya = YAlign.BOTTOM;
+                } else if (normal.y < -0.35f) {
+                    yShift = -gap;
+                    ya = YAlign.TOP;
+                }
+            } else {
                 //Not on the projection boundary (e.g. at the extent frame): the
                 //label sits outside the map, on the side the grid line ends at
                 switch (aGL.getLabDirection()) {
@@ -569,6 +601,20 @@ public class MapAxes extends Axes {
             }
             labelExtent = new Extent(boxLeft, boxLeft + rect.getWidth(),
                     boxBottom, boxBottom + rect.getHeight());
+            //Push the box outwards along the boundary normal until it is clear
+            //of the projection boundary: a corner aligned box (horizontal
+            //bottom/vertical side) can still cross a slanted boundary edge
+            if (this.boundary != null && normal != null) {
+                float step = Math.max(1.0f, this.dpiScale);
+                int guard = 0;
+                while (guard < 200 && this.boundaryIntersectsBox(labelExtent)) {
+                    boxLeft += normal.x * step;
+                    boxBottom += normal.y * step;
+                    labelExtent = new Extent(boxLeft, boxLeft + rect.getWidth(),
+                            boxBottom, boxBottom + rect.getHeight());
+                    guard += 1;
+                }
+            }
             boolean draw = true;
             for (int j = 0; j < extentList.size(); j++) {
                 Extent e = extentList.get(j);
@@ -582,14 +628,87 @@ public class MapAxes extends Axes {
                 continue;
             }
             extentList.add(labelExtent);
-            //The text renderer draws the string with its top at the draw y
-            //(the bounds row origin is negative): draw with the bottom-left
-            //alignment and shift the draw point so the ink box bottom is at
-            //boxBottom
-            float drawY = boxBottom - (float) rect.getY();
+            //The text renderer draws the string with its ink bottom at the
+            //draw y: draw with the bottom-left alignment at the box corner
             this.drawString(gl, aGL.getLabString(), font, color, labX, labY, 0.0f,
-                    XAlign.LEFT, YAlign.BOTTOM, boxLeft - sp.x, drawY - sp.y);
+                    XAlign.LEFT, YAlign.BOTTOM, boxLeft - sp.x, boxBottom - sp.y);
         }
+    }
+
+    /**
+     * Whether the projection boundary passes through a screen box.
+     */
+    private boolean boundaryIntersectsBox(Extent box) {
+        if (this.boundary == null
+                || !(this.boundary.getGeometry() instanceof MultiPolygon)) {
+            return false;
+        }
+        //Keep the label gap from the boundary
+        float pad = Math.max(3.0f, 4.0f * this.dpiScale);
+        float x0 = (float) box.minX - pad;
+        float x1 = (float) box.maxX + pad;
+        float y0 = (float) box.minY - pad;
+        float y1 = (float) box.maxY + pad;
+        for (Polygon poly : ((MultiPolygon) this.boundary.getGeometry()).getPolygons()) {
+            java.util.List<Coordinate> cs = poly.getOutLine();
+            Vector2f p0 = null;
+            for (int i = 0; i < cs.size(); i++) {
+                Coordinate c = cs.get(i);
+                Vector2f p1 = this.toScreen((float) c.x, (float) c.y, 0.0f);
+                if (p0 != null && this.segmentIntersectsBox(p0, p1, x0, y0, x1, y1)) {
+                    return true;
+                }
+                p0 = p1;
+            }
+        }
+        return false;
+    }
+
+    private boolean segmentIntersectsBox(Vector2f p0, Vector2f p1,
+            float x0, float y0, float x1, float y1) {
+        if (Math.max(p0.x, p1.x) < x0 || Math.min(p0.x, p1.x) > x1
+                || Math.max(p0.y, p1.y) < y0 || Math.min(p0.y, p1.y) > y1) {
+            return false;
+        }
+        if ((p0.x >= x0 && p0.x <= x1 && p0.y >= y0 && p0.y <= y1)
+                || (p1.x >= x0 && p1.x <= x1 && p1.y >= y0 && p1.y <= y1)) {
+            return true;
+        }
+        return this.segmentsIntersect(p0, p1, x0, y0, x1, y0)
+                || this.segmentsIntersect(p0, p1, x1, y0, x1, y1)
+                || this.segmentsIntersect(p0, p1, x1, y1, x0, y1)
+                || this.segmentsIntersect(p0, p1, x0, y1, x0, y0);
+    }
+
+    private boolean segmentsIntersect(Vector2f p0, Vector2f p1,
+            float x1, float y1, float x2, float y2) {
+        double d1 = (p1.x - p0.x) * (y1 - p0.y) - (p1.y - p0.y) * (x1 - p0.x);
+        double d2 = (p1.x - p0.x) * (y2 - p0.y) - (p1.y - p0.y) * (x2 - p0.x);
+        double d3 = (x2 - x1) * (p0.y - y1) - (y2 - y1) * (p0.x - x1);
+        double d4 = (x2 - x1) * (p1.y - y1) - (y2 - y1) * (p1.x - x1);
+        if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+                && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+            return true;
+        }
+        if (d1 == 0 && this.onSegment(p0.x, p0.y, p1.x, p1.y, x1, y1)) {
+            return true;
+        }
+        if (d2 == 0 && this.onSegment(p0.x, p0.y, p1.x, p1.y, x2, y2)) {
+            return true;
+        }
+        if (d3 == 0 && this.onSegment(x1, y1, x2, y2, p0.x, p0.y)) {
+            return true;
+        }
+        if (d4 == 0 && this.onSegment(x1, y1, x2, y2, p1.x, p1.y)) {
+            return true;
+        }
+        return false;
+    }
+
+    private boolean onSegment(double ax, double ay, double bx, double by,
+            double px, double py) {
+        return px >= Math.min(ax, bx) && px <= Math.max(ax, bx)
+                && py >= Math.min(ay, by) && py <= Math.max(ay, by);
     }
 
     /**
@@ -641,6 +760,61 @@ public class MapAxes extends Axes {
             }
         }
         return tmax;
+    }
+
+    /**
+     * Outward unit normal of the projection boundary at (x, y): the normal of
+     * the nearest boundary segment, pointing away from the boundary polygon.
+     */
+    private Vector2f getBoundaryNormal(double x, double y) {
+        if (this.boundary == null
+                || !(this.boundary.getGeometry() instanceof MultiPolygon)) {
+            return null;
+        }
+        MultiPolygon mp = (MultiPolygon) this.boundary.getGeometry();
+        double best = Double.MAX_VALUE;
+        double nx = 0, ny = 0;
+        for (Polygon poly : mp.getPolygons()) {
+            java.util.List<Coordinate> cs = poly.getOutLine();
+            for (int i = 0; i < cs.size() - 1; i++) {
+                Coordinate a = cs.get(i);
+                Coordinate b = cs.get(i + 1);
+                double ex = b.x - a.x;
+                double ey = b.y - a.y;
+                double len2 = ex * ex + ey * ey;
+                if (len2 < 1.0e-12) {
+                    continue;
+                }
+                double t = ((x - a.x) * ex + (y - a.y) * ey) / len2;
+                if (t < 0) {
+                    t = 0;
+                } else if (t > 1) {
+                    t = 1;
+                }
+                double px = a.x + t * ex;
+                double py = a.y + t * ey;
+                double d2 = (x - px) * (x - px) + (y - py) * (y - py);
+                if (d2 < best) {
+                    best = d2;
+                    double len = Math.sqrt(len2);
+                    nx = -ey / len;
+                    ny = ex / len;
+                }
+            }
+        }
+        if (best == Double.MAX_VALUE) {
+            return null;
+        }
+        //Make the normal point away from the map: test a point just outside
+        Extent be = this.boundary.getExtent();
+        double eps = Math.max(Math.abs(be.maxX - be.minX),
+                Math.abs(be.maxY - be.minY)) * 1.0e-5;
+        if (org.meteoinfo.geometry.geoprocess.GeoComputation.pointInPolygon(mp,
+                x + nx * eps, y + ny * eps)) {
+            nx = -nx;
+            ny = -ny;
+        }
+        return new Vector2f((float) nx, (float) ny);
     }
 
     /**

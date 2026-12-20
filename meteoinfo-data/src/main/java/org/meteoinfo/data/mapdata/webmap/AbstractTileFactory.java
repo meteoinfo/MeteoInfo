@@ -219,6 +219,9 @@ public abstract class AbstractTileFactory extends TileFactory {
     @SuppressWarnings("unchecked")
     @Override
     protected synchronized void startLoading(Tile tile) {
+        if (tile.isUnrecoverable()) {
+            return;
+        }
         if (tile.isLoading()) {
             System.out.println("already loading. bailing");
             return;
@@ -230,6 +233,34 @@ public abstract class AbstractTileFactory extends TileFactory {
         } catch (Exception ex) {
             ex.printStackTrace();
         }
+    }
+
+    private boolean tileErrorReported = false;
+
+    /**
+     * Report the first tile loading failure so a missing web map layer is not
+     * silent. Once a tile has used up its retries it is marked unrecoverable
+     * and will not be requested again.
+     *
+     * @param tile Tile that failed
+     * @param error Last error, may be null
+     */
+    private void reportTileError(Tile tile, Throwable error) {
+        synchronized (this) {
+            if (this.tileErrorReported) {
+                return;
+            }
+            this.tileErrorReported = true;
+        }
+        //Do not print while holding a lock: the MeteoInfoLab console forwards
+        //output to the EDT and holding the factory monitor here could block it
+        String message = "Web map: failed to download tile " + tile.getURL();
+        String reason = error == null ? null : error.getMessage();
+        if (reason != null && !reason.isEmpty()) {
+            message += " (" + reason + ")";
+        }
+        message += ". Web map tiles are not retried.";
+        System.out.println(message);
     }
 
     @Override
@@ -256,8 +287,8 @@ public abstract class AbstractTileFactory extends TileFactory {
                     img = cache.get(uri);
                 }
                 if (img == null) {
-                    System.out.println("error loading: " + uri);
-                    LOG.log(Level.INFO, "Failed to load: " + uri);
+                    tile.setError(new IOException("Empty or invalid tile image: " + uri));
+                    LOG.log(Level.FINE, "Failed to load: " + uri);
                     trys--;
                 } else {
                     final BufferedImage i = img;
@@ -267,21 +298,19 @@ public abstract class AbstractTileFactory extends TileFactory {
             } catch (OutOfMemoryError memErr) {
                 cache.needMoreMemory();
             } catch (Throwable e) {
-                LOG.log(Level.SEVERE,
-                        "Failed to load a tile at url: " + tile.getURL() + ", retrying", e);
-                //temp
-                System.err.println("Failed to load a tile at url: " + tile.getURL());
-                e.printStackTrace();
-                ///temp
+                LOG.log(Level.FINE,
+                        "Failed to load a tile at url: " + tile.getURL()
+                        + " (" + e.getMessage() + ")", e);
                 Object oldError = tile.getError();
                 tile.setError(e);
                 tile.firePropertyChangeOnEDT("loadingError", oldError, e);
-                if (trys == 0) {
-                    tile.firePropertyChangeOnEDT("unrecoverableError", null, e);
-                } else {
-                    trys--;
-                }
+                trys--;
             }
+        }
+        if (!tile.isLoaded()) {
+            tile.setUnrecoverable(true);
+            reportTileError(tile, tile.getError());
+            tile.firePropertyChangeOnEDT("unrecoverableError", null, tile.getError());
         }
         tile.setLoading(false);
     }
@@ -382,6 +411,8 @@ public abstract class AbstractTileFactory extends TileFactory {
             final Tile tile = tileQueue.remove();
 
             int trys = 3;
+            boolean success = false;
+            Throwable lastError = null;
             while (!tile.isLoaded() && trys > 0) {
                 try {
                     BufferedImage img = null;
@@ -394,37 +425,38 @@ public abstract class AbstractTileFactory extends TileFactory {
                         img = cache.get(uri);
                     }
                     if (img == null) {
-                        System.out.println("error loading: " + uri);
-                        LOG.log(Level.INFO, "Failed to load: " + uri);
+                        lastError = new IOException("Empty or invalid tile image: " + uri);
+                        LOG.log(Level.FINE, "Failed to load: " + uri);
                         trys--;
                     } else {
+                        success = true;
                         final BufferedImage i = img;
-                        SwingUtilities.invokeAndWait(new Runnable() {
+                        SwingUtilities.invokeLater(new Runnable() {
                             @Override
                             public void run() {
                                 tile.image = new SoftReference<>(i);
                                 tile.setLoaded(true);
                             }
                         });
+                        break;
                     }
                 } catch (OutOfMemoryError memErr) {
                     cache.needMoreMemory();
                 } catch (Throwable e) {
-                    LOG.log(Level.SEVERE,
-                            "Failed to load a tile at url: " + tile.getURL() + ", retrying", e);
-                    //temp
-                    System.err.println("Failed to load a tile at url: " + tile.getURL());
-                    e.printStackTrace();
-                    ///temp
+                    lastError = e;
+                    LOG.log(Level.FINE,
+                            "Failed to load a tile at url: " + tile.getURL()
+                            + " (" + e.getMessage() + ")", e);
                     Object oldError = tile.getError();
                     tile.setError(e);
                     tile.firePropertyChangeOnEDT("loadingError", oldError, e);
-                    if (trys == 0) {
-                        tile.firePropertyChangeOnEDT("unrecoverableError", null, e);
-                    } else {
-                        trys--;
-                    }
+                    trys--;
                 }
+            }
+            if (!success && !tile.isLoaded()) {
+                tile.setUnrecoverable(true);
+                reportTileError(tile, lastError != null ? lastError : tile.getError());
+                tile.firePropertyChangeOnEDT("unrecoverableError", null, lastError);
             }
             tile.setLoading(false);
         }

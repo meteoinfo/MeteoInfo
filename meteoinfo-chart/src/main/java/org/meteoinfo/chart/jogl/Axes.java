@@ -28,6 +28,9 @@ import org.meteoinfo.chart.shape.TextureShape;
 import org.meteoinfo.common.*;
 import org.meteoinfo.common.colors.ColorMap;
 import org.meteoinfo.data.Dataset;
+import org.meteoinfo.data.mapdata.webmap.*;
+import java.beans.PropertyChangeEvent;
+import java.beans.PropertyChangeListener;
 import org.meteoinfo.geometry.*;
 import org.meteoinfo.geometry.Point;
 import org.meteoinfo.geometry.Polygon;
@@ -2084,6 +2087,7 @@ public class Axes extends Plot {
     }
 
     public void display(GLAutoDrawable drawable) {
+        this.drawable = drawable;
         this.renderer.display(drawable);
     }
 
@@ -2203,18 +2207,22 @@ public class Axes extends Plot {
         double maxY = Math.max(this.drawExtent.minY, this.drawExtent.maxY);
         double minZ = Math.min(this.drawExtent.minZ, this.drawExtent.maxZ);
         double maxZ = Math.max(this.drawExtent.minZ, this.drawExtent.maxZ);
+        if (!Double.isNaN(extent.minZ) && !Double.isNaN(extent.maxZ)
+                && (extent.maxZ < minZ || extent.minZ > maxZ)) {
+            return false;
+        }
         return extent.maxX >= minX && extent.minX <= maxX
-                && extent.maxY >= minY && extent.minY <= maxY
-                && extent.maxZ >= minZ && extent.minZ <= maxZ;
+                && extent.maxY >= minY && extent.minY <= maxY;
     }
 
     /**
      * Fill the axes area with its background color. The renderer calls this for
      * every 2-D axes, also when the axes frame itself is hidden (axison=False),
-     * so facecolor/bgcolor always paints the axes box.
+     * so facecolor/bgcolor always paints the axes box. In a 3-D view the same
+     * quad is the floor of the plot box (the plane z = zMin).
      */
     protected void drawBackground(GL2 gl) {
-        if (!this.is2D() || this.background == null) {
+        if (this.background == null) {
             return;
         }
         float xMin, xMax, yMin, yMax, zMin;
@@ -5417,6 +5425,10 @@ public class Axes extends Plot {
     }
 
     protected void drawGraphicsInternal(GL2 gl, Graphic graphic) {
+        if (graphic instanceof WebMapImage) {
+            this.drawWebMap(gl, (WebMapImage) graphic);
+            return;
+        }
         if (graphic.getLegendBreak() instanceof ArrowLineBreak) {
             this.drawArrowLineGraphic(gl, graphic);
             return;
@@ -5484,6 +5496,12 @@ public class Axes extends Plot {
                 pipeRender.updateMatrix();
                 pipeRender.setRotateModelView(this.modelViewMatrixR);
                 pipeRender.draw();
+            } else if (this.is2D() && graphic.getLegendBreak() instanceof PolylineBreak
+                    && isFrontStyle(((PolylineBreak) graphic.getLegendBreak()).getStyle())) {
+                //Weather front line styles (cold_front, warm_front, occluded_front,
+                //stationary_front) need their own line color and symbols
+                this.drawFrontLineGraphic(gl, linealGraphic,
+                        ((PolylineBreak) graphic.getLegendBreak()).getStyle());
             } else {
                 if (!this.renderMap.containsKey(graphic)) {
                     if (linealGraphic.getVertexPosition() == null) {
@@ -5656,16 +5674,25 @@ public class Axes extends Plot {
                         }
                         break;
                     case WIND_ARROW:
-                        if (!this.renderMap.containsKey(graphic)) {
-                            registerRender(graphic, new QuiverRender(gl, (GraphicCollection) graphic));
+                        if (graphic instanceof GraphicCollection
+                                && graphic.getGraphicN(0).getGeometry() instanceof WindArrow3D) {
+                            if (!this.renderMap.containsKey(graphic)) {
+                                registerRender(graphic, new QuiverRender(gl, (GraphicCollection) graphic));
+                            }
+                            QuiverRender quiverRender = (QuiverRender) renderMap.get(graphic);
+                            quiverRender.setTransform(this.transform, this.alwaysUpdateBuffers);
+                            quiverRender.setOrthographic(this.orthographic);
+                            quiverRender.setLighting(this.lighting);
+                            quiverRender.updateMatrix();
+                            quiverRender.setRotateModelView(this.modelViewMatrixR);
+                            quiverRender.draw();
+                        } else {
+                            //2-D wind arrows (and single clipped arrows) are
+                            //drawn as fixed-function screen size arrows
+                            for (int i = 0; i < graphic.getNumGraphics(); i++) {
+                                this.drawWindArrow(gl, graphic.getGraphicN(i));
+                            }
                         }
-                        QuiverRender quiverRender = (QuiverRender) renderMap.get(graphic);
-                        quiverRender.setTransform(this.transform, this.alwaysUpdateBuffers);
-                        quiverRender.setOrthographic(this.orthographic);
-                        quiverRender.setLighting(this.lighting);
-                        quiverRender.updateMatrix();
-                        quiverRender.setRotateModelView(this.modelViewMatrixR);
-                        quiverRender.draw();
                         break;
                     default:
                         BarBreak barBreak = graphic.getLegendBreak() instanceof BarBreak
@@ -5785,7 +5812,7 @@ public class Axes extends Plot {
                 this.drawPolygonShape(gl, graphic);
                 break;
             case WIND_ARROW:
-                //this.drawWindArrow(gl, graphic);
+                this.drawWindArrow(gl, graphic);
                 break;
             case CUBIC:
                 this.drawCubic(gl, graphic);
@@ -6102,9 +6129,15 @@ public class Axes extends Plot {
                 break;
             }
             case CIRCLE:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 16, 0, pb);
+                break;
             case DOUBLE_CIRCLE:
+                this.drawPointPolygon(gl, x, y, z, hx, hy, 16, 0, pb);
+                this.drawPointPolygon(gl, x, y, z, hx * 0.6f, hy * 0.6f, 16, 0, pb);
+                break;
             case CIRCLE_STAR:
                 this.drawPointPolygon(gl, x, y, z, hx, hy, 16, 0, pb);
+                this.drawPointStar(gl, x, y, z, hx, hy, pb, 0.4);
                 break;
             case SQUARE:
                 this.drawPointPolygon(gl, x, y, z, hx, hy, 4, 0, pb);
@@ -6122,7 +6155,10 @@ public class Axes extends Plot {
                 this.drawPointPolygon(gl, x, y, z, hx, hy, 5, Math.PI / 2, pb);
                 break;
             case STAR:
-                this.drawPointPolygon(gl, x, y, z, hx, hy, 10, Math.PI / 2, pb);
+                this.drawPointStar(gl, x, y, z, hx, hy, pb, 1.0);
+                break;
+            case STAR_LINES:
+                this.drawPointLines(gl, x, y, z, hx, hy, pb);
                 break;
             default:
                 gl.glPointSize(size);
@@ -6159,6 +6195,75 @@ public class Axes extends Plot {
             }
             gl.glEnd();
         }
+    }
+
+    /**
+     * Draw a 5-point star (the STAR / CIRCLE_STAR point styles). The star is
+     * concave, so the fill is a triangle fan around the centre.
+     */
+    private void drawPointStar(GL2 gl, float x, float y, float z, float hx, float hy,
+            PointBreak pb, double radius) {
+        int n = 5;
+        double inner = (3.0 - Math.sqrt(5.0)) / 2.0;
+        double start = Math.PI / 2.0;
+        double step = 2 * Math.PI / n;
+        int num = n * 2;
+        float[][] verts = new float[num][2];
+        for (int i = 0; i < n; i++) {
+            double a = start + i * step;
+            verts[i * 2][0] = x + hx * (float) radius * (float) Math.cos(a);
+            verts[i * 2][1] = y + hy * (float) radius * (float) Math.sin(a);
+            double a2 = a + step * 0.5;
+            verts[i * 2 + 1][0] = x + hx * (float) (radius * inner) * (float) Math.cos(a2);
+            verts[i * 2 + 1][1] = y + hy * (float) (radius * inner) * (float) Math.sin(a2);
+        }
+        if (pb.isDrawFill()) {
+            Color fill = pb.getColor() != null ? pb.getColor() : Color.BLACK;
+            float[] rgba = fill.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glBegin(GL2.GL_TRIANGLES);
+            for (int i = 0; i < num; i++) {
+                int j = (i + 1) % num;
+                gl.glVertex3f(x, y, z);
+                gl.glVertex3f(verts[i][0], verts[i][1], z);
+                gl.glVertex3f(verts[j][0], verts[j][1], z);
+            }
+            gl.glEnd();
+        }
+        if (pb.isDrawOutline()) {
+            Color line = pb.getOutlineColor() != null ? pb.getOutlineColor()
+                    : (pb.getColor() != null ? pb.getColor() : Color.BLACK);
+            float[] rgba = line.getRGBComponents(null);
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glLineWidth(Math.max(1.0f, pb.getOutlineSize()) * this.dpiScale);
+            gl.glBegin(GL2.GL_LINE_LOOP);
+            for (int i = 0; i < num; i++) {
+                gl.glVertex3f(verts[i][0], verts[i][1], z);
+            }
+            gl.glEnd();
+        }
+    }
+
+    /**
+     * Draw the STAR_LINES (asterisk) point style.
+     */
+    private void drawPointLines(GL2 gl, float x, float y, float z, float hx, float hy,
+            PointBreak pb) {
+        Color line = pb.getOutlineColor() != null ? pb.getOutlineColor()
+                : (pb.getColor() != null ? pb.getColor() : Color.BLACK);
+        float[] rgba = line.getRGBComponents(null);
+        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        gl.glLineWidth(Math.max(1.0f, pb.getOutlineSize()) * this.dpiScale);
+        gl.glBegin(GL2.GL_LINES);
+        gl.glVertex3f(x - hx, y - hy, z);
+        gl.glVertex3f(x + hx, y + hy, z);
+        gl.glVertex3f(x - hx, y + hy, z);
+        gl.glVertex3f(x + hx, y - hy, z);
+        gl.glVertex3f(x, y - hy, z);
+        gl.glVertex3f(x, y + hy, z);
+        gl.glVertex3f(x - hx, y, z);
+        gl.glVertex3f(x + hx, y, z);
+        gl.glEnd();
     }
 
     private void drawSphere(GL2 gl, Graphic graphic) {
@@ -6198,7 +6303,7 @@ public class Axes extends Plot {
             for (ParticleGraphics.Particle p : (java.util.List<ParticleGraphics.Particle>)map.getValue()) {
                 float[] rgba = p.rgba;
                 gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -6815,22 +6920,226 @@ public class Axes extends Plot {
                 gl.glEnd();
             } else {
                 PolylineBreak pb = (PolylineBreak) cb;
-                float[] rgba = pb.getColor().getRGBComponents(null);
+                LineStyles lineStyle = pb.getStyle();
+                boolean isFront = isFrontStyle(lineStyle);
+                Color lineColor = isFront ? frontColor(lineStyle) : pb.getColor();
+                float[] rgba = lineColor.getRGBComponents(null);
                 gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
                 gl.glLineWidth(pb.getWidth() * this.dpiScale);
-                this.applyLegendLineStipple(gl, pb.getStyle());
+                this.applyLegendLineStipple(gl, lineStyle);
+                boolean isCurve = shape.getGeometryType() == GeometryType.CURVE_LINE;
                 for (LineString line : shape.getPolylines()) {
+                    java.util.List<Coordinate> ps = this.getLineCoordinates(line, isCurve);
                     gl.glBegin(GL2.GL_LINE_STRIP);
-                    java.util.List<Coordinate> ps = line.getCoordinates();
                     for (Coordinate p : ps) {
                         float zz2 = Double.isNaN(p.z) ? (this.is2D() ? 0.0f : Float.NaN) : (float) this.transform.zRender(p.z);
                         gl.glVertex3f((float) this.transform.xRender(p.x), (float) this.transform.yRender(p.y), zz2);
                     }
                     gl.glEnd();
+                    if (isFront) {
+                        this.drawFrontSymbols(gl, ps, lineStyle);
+                        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+                        gl.glLineWidth(pb.getWidth() * this.dpiScale);
+                    }
                 }
                 gl.glDisable(GL2.GL_LINE_STIPPLE);
             }
         }
+    }
+
+    /**
+     * Is the line style a weather front style?
+     *
+     * @param style Line style
+     * @return Is a weather front style or not
+     */
+    private static boolean isFrontStyle(LineStyles style) {
+        return style == LineStyles.COLD_FRONT || style == LineStyles.WARM_FRONT
+                || style == LineStyles.OCCLUDED_FRONT || style == LineStyles.STATIONARY_FRONT;
+    }
+
+    /**
+     * The line color of a weather front style (same as the 2-D renderer).
+     *
+     * @param style Front line style
+     * @return Color
+     */
+    private static Color frontColor(LineStyles style) {
+        if (style == LineStyles.WARM_FRONT) {
+            return Color.red;
+        }
+        if (style == LineStyles.OCCLUDED_FRONT) {
+            return new Color(255, 0, 255);
+        }
+        return Color.blue;
+    }
+
+    /**
+     * Draw the weather front symbols (triangles and semi-circles) along a line.
+     * The symbols are placed every 30 screen pixels with the same layout as the
+     * 2-D renderer (Draw.drawPolyline): cold front - blue triangles, warm front
+     * - red semi-circles, occluded front - magenta triangles and semi-circles
+     * on opposite sides, stationary front - alternating blue triangles and red
+     * semi-circles.
+     *
+     * @param gl GL
+     * @param ps Line points (data coordinates)
+     * @param style Front line style
+     */
+    private void drawFrontSymbols(GL2 gl, java.util.List<Coordinate> ps, LineStyles style) {
+        java.util.List<Coordinate> spts = new java.util.ArrayList<>();
+        for (Coordinate p : ps) {
+            float zz = Double.isNaN(p.z) ? 0.0f : (float) this.transform.zRender(p.z);
+            Vector2f sp = this.toScreen((float) this.transform.xRender(p.x),
+                    (float) this.transform.yRender(p.y), zz);
+            spts.add(new Coordinate(sp.x, sp.y));
+        }
+        java.util.List<double[]> pos = new LineString(spts).getPositions(30);
+        if (pos == null || pos.isEmpty()) {
+            return;
+        }
+        boolean clip = this.clipPlane;
+        if (clip) {
+            this.disableClipPlane(gl);
+        }
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glOrtho(0, this.width, 0, this.height, -1, 1);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        boolean lighting = gl.glIsEnabled(GL2.GL_LIGHTING);
+        boolean depthTest = gl.glIsEnabled(GL2.GL_DEPTH_TEST);
+        gl.glDisable(GL2.GL_DEPTH_TEST);
+        gl.glDisable(GL2.GL_LIGHTING);
+        float r = 8.0f * this.dpiScale;
+        for (int i = 0; i < pos.size(); i++) {
+            double[] pp = pos.get(i);
+            Color c;
+            int type;   //0 - triangle, 1 - up semicircle, 2 - down semicircle
+            switch (style) {
+                case WARM_FRONT:
+                    c = Color.red;
+                    type = 1;
+                    break;
+                case OCCLUDED_FRONT:
+                    c = new Color(255, 0, 255);
+                    type = i % 2 == 0 ? 0 : 2;
+                    break;
+                case STATIONARY_FRONT:
+                    if (i % 2 == 0) {
+                        c = Color.blue;
+                        type = 0;
+                    } else {
+                        c = Color.red;
+                        type = 1;
+                    }
+                    break;
+                default:    //COLD_FRONT
+                    c = Color.blue;
+                    type = 0;
+                    break;
+            }
+            float[] cc = c.getRGBComponents(null);
+            gl.glColor4f(cc[0], cc[1], cc[2], cc[3]);
+            float cx = (float) pp[0];
+            float cy = (float) pp[1];
+            double ang = Math.toRadians(pp[2]);
+            float ux = (float) Math.cos(ang);
+            float uy = (float) Math.sin(ang);
+            float vx = -uy;
+            float vy = ux;
+            gl.glBegin(GL2.GL_POLYGON);
+            if (type == 0) {
+                //The base of the triangle sits on the line (not its centre), the
+                //same as the 2-D drawPoint_Simple_Up: height 3/4 size, half base
+                //1/4*sqrt(3) size
+                gl.glVertex2f(cx + 1.5f * r * vx, cy + 1.5f * r * vy);
+                gl.glVertex2f(cx - 0.8660254f * r * ux, cy - 0.8660254f * r * uy);
+                gl.glVertex2f(cx + 0.8660254f * r * ux, cy + 0.8660254f * r * uy);
+            } else {
+                double start = type == 1 ? 0 : Math.PI;
+                for (int k = 0; k <= 16; k++) {
+                    double a = start + Math.PI * k / 16;
+                    float lx = (float) (r * Math.cos(a));
+                    float ly = (float) (r * Math.sin(a));
+                    gl.glVertex2f(cx + lx * ux + ly * vx, cy + lx * uy + ly * vy);
+                }
+            }
+            gl.glEnd();
+        }
+        if (depthTest) {
+            gl.glEnable(GL2.GL_DEPTH_TEST);
+        }
+        if (lighting) {
+            gl.glEnable(GL2.GL_LIGHTING);
+        }
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        if (clip) {
+            this.enableClipPlane(gl);
+        }
+    }
+
+    /**
+     * Draw a weather front line graphic (plot with linestyle=cold_front etc.
+     * or geoshow). The curve interpolation has already been applied to the
+     * vertex array (see LineGraphic.updateVertex).
+     */
+    private void drawFrontLineGraphic(GL2 gl, LinealGraphic graphic, LineStyles style) {
+        if (graphic.getVertexPosition() == null) {
+            graphic.updateVertex();
+        }
+        float[] vp = graphic.getVertexPosition();
+        java.util.List<Integer> nums = graphic.getLinePointNumbers();
+        if (vp == null || nums == null) {
+            return;
+        }
+        PolylineBreak pb = graphic.getLegendBreak() instanceof PolylineBreak
+                ? (PolylineBreak) graphic.getLegendBreak() : null;
+        float[] rgba = frontColor(style).getRGBComponents(null);
+        float width = pb != null ? pb.getWidth() : 1.0f;
+        int idx = 0;
+        for (int i = 0; i < nums.size(); i++) {
+            int np = nums.get(i);
+            java.util.List<Coordinate> ps = new java.util.ArrayList<>();
+            for (int k = 0; k < np; k++) {
+                int j = (idx + k) * 3;
+                ps.add(new Coordinate(vp[j], vp[j + 1], vp[j + 2]));
+            }
+            gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+            gl.glLineWidth(Math.max(1.0f, width * this.dpiScale));
+            gl.glBegin(GL2.GL_LINE_STRIP);
+            for (Coordinate p : ps) {
+                float zz = Double.isNaN(p.z) ? 0.0f : (float) this.transform.zRender(p.z);
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), zz);
+            }
+            gl.glEnd();
+            this.drawFrontSymbols(gl, ps, style);
+            idx += np;
+        }
+    }
+
+    /**
+     * Get the coordinates used to draw a line. A curve line (iscurve=True) is
+     * interpolated with the same cardinal spline as the 2-D renderer.
+     *
+     * @param line Line string
+     * @param curve Is a curve line or not
+     * @return Coordinates to draw
+     */
+    private java.util.List<Coordinate> getLineCoordinates(LineString line, boolean curve) {
+        java.util.List<Coordinate> ps = line.getCoordinates();
+        if (curve && ps.size() > 2) {
+            Coordinate[] coords = ps.toArray(new Coordinate[ps.size()]);
+            coords = org.meteoinfo.geometry.geoprocess.Spline.cardinalSpline(coords, 5);
+            ps = new java.util.ArrayList<>(java.util.Arrays.asList(coords));
+        }
+        return ps;
     }
 
     private void drawPipe(GL2 gl, Graphic graphic) {
@@ -6890,6 +7199,126 @@ public class Axes extends Plot {
         }
     }
 
+    /**
+     * Draw a 2-D wind arrow in screen (pixel) space. The length and the head are
+     * screen sized (like the 2-D chart renderer), so the arrows keep the same
+     * apparent size when the map extent changes.
+     */
+    private void drawWindArrow(GL2 gl, Graphic graphic) {
+        Geometry geom = graphic.getGeometry();
+        if (!(geom instanceof WindArrow)) {
+            return;
+        }
+        if (!(graphic.getLegendBreak() instanceof ArrowBreak)) {
+            return;
+        }
+        WindArrow arrow = (WindArrow) geom;
+        ArrowBreak pb = (ArrowBreak) graphic.getLegendBreak();
+        Coordinate c = arrow.getCoordinate();
+        Vector2f sp = this.toScreen((float) c.x, (float) c.y, 0f);
+        double zoom = pb.getSize() / 10.0;
+        double len = arrow.length * zoom;
+        double angle = arrow.angle + 180;
+        if (angle >= 360) {
+            angle -= 360;
+        }
+        double rad = angle * Math.PI / 180;
+        float dx = (float) Math.sin(rad);
+        float dy = (float) Math.cos(rad);
+        float headLength = pb.getHeadLength();
+        float headWidth = pb.getHeadWidth();
+        if (len <= headLength) {
+            if (pb.isAutoScale()) {
+                if (len < 2) {
+                    len = 2;
+                }
+                headWidth = (float) (headWidth * len / headLength);
+                headLength = (float) len;
+            }
+        }
+        float tx = (float) (sp.x + len * dx);
+        float ty = (float) (sp.y + len * dy);
+
+        //The data space clip planes are in eye coordinates and would clip the
+        //screen space arrow away: disable them while drawing (as labels do)
+        boolean clip = this.clipPlane;
+        if (clip) {
+            this.disableClipPlane(gl);
+        }
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        gl.glOrtho(0, this.width, 0, this.height, -1, 1);
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPushMatrix();
+        gl.glLoadIdentity();
+        boolean lighting = gl.glIsEnabled(GL2.GL_LIGHTING);
+        boolean depthTest = gl.glIsEnabled(GL2.GL_DEPTH_TEST);
+        gl.glDisable(GL2.GL_DEPTH_TEST);
+        gl.glDisable(GL2.GL_LIGHTING);
+
+        float[] rgba = pb.getColor().getRGBComponents(null);
+        gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        if (len > headLength) {
+            float sx = tx - headLength * dx;
+            float sy = ty - headLength * dy;
+            gl.glLineWidth(Math.max(1f, pb.getWidth() * this.dpiScale));
+            gl.glBegin(GL2.GL_LINES);
+            gl.glVertex2f(sp.x, sp.y);
+            gl.glVertex2f(sx, sy);
+            gl.glEnd();
+        }
+        float nx = -dy;
+        float ny = dx;
+        float hx = tx - headLength * dx;
+        float hy = ty - headLength * dy;
+        float overhang = pb.getOverhang();
+        if (overhang > 1) {
+            overhang = 1;
+        } else if (overhang < 0) {
+            overhang = 0;
+        }
+        float notchX = tx - headLength * (1 - overhang) * dx;
+        float notchY = ty - headLength * (1 - overhang) * dy;
+        gl.glBegin(GL2.GL_TRIANGLES);
+        //first half: tip, back corner, notch
+        gl.glVertex2f(tx, ty);
+        gl.glVertex2f(hx + nx * headWidth * 0.5f, hy + ny * headWidth * 0.5f);
+        gl.glVertex2f(notchX, notchY);
+        //second half: tip, notch, other back corner
+        gl.glVertex2f(tx, ty);
+        gl.glVertex2f(notchX, notchY);
+        gl.glVertex2f(hx - nx * headWidth * 0.5f, hy - ny * headWidth * 0.5f);
+        gl.glEnd();
+
+        if (lighting) {
+            gl.glEnable(GL2.GL_LIGHTING);
+        }
+        if (depthTest) {
+            gl.glEnable(GL2.GL_DEPTH_TEST);
+        }
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_PROJECTION);
+        gl.glPopMatrix();
+        gl.glMatrixMode(GL2.GL_MODELVIEW);
+        if (clip) {
+            this.enableClipPlane(gl);
+        }
+    }
+
+    /**
+     * Render z: a NaN z (a 2-D geometry, e.g. the result of a JTS buffer) is
+     * drawn on the z=0 plane instead of producing NaN vertices (which would not
+     * be drawn at all).
+     */
+    private float renderZ(double z) {
+        if (Double.isNaN(z)) {
+            return 0.0f;
+        }
+        return this.transform.zRender((float) z);
+    }
+
     protected void drawPolygonShape(GL2 gl, Graphic graphic) {
         boolean isDraw = true;
         if (this.clipPlane)
@@ -6924,6 +7353,13 @@ public class Axes extends Plot {
         if (aPGB.isDrawFill() && aPGB.getColor().getAlpha() > 0) {
             gl.glEnable(GL2.GL_POLYGON_OFFSET_FILL);
             gl.glPolygonOffset(1.0f, 1.0f);
+            //2-D axes: the draw order defines the visibility of overlapping
+            //polygons at the same z, so the fills must not be depth tested
+            //(the polygon offset would make a later polygon fail the depth
+            //test against an earlier one)
+            if (this.is2D()) {
+                gl.glDepthFunc(GL2.GL_ALWAYS);
+            }
 
             float[] rgba = aPGB.getColor().getRGBComponents(null);
             gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -6933,13 +7369,16 @@ public class Axes extends Plot {
                     gl.glBegin(GL2.GL_TRIANGLES);
                     for (Triangle triangle : tessPolygon.getTriangles()) {
                         for (Vector3f p : triangle.getPoints()) {
-                            gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                            gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
                         }
                     }
                     gl.glEnd();
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
+            }
+            if (this.is2D()) {
+                gl.glDepthFunc(GL2.GL_LEQUAL);
             }
         }
         if (aPGB.isDrawOutline()) {
@@ -6950,7 +7389,7 @@ public class Axes extends Plot {
             Coordinate p;
             for (int i = 0; i < tessPolygon.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) tessPolygon.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
 
@@ -6984,7 +7423,7 @@ public class Axes extends Plot {
                 gl.glBegin(GL2.GL_TRIANGLES);
                 for (Triangle triangle : tessPolygon.getTriangles()) {
                     for (Vector3f p : triangle.getPoints()) {
-                        gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                        gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
                     }
                 }
                 gl.glEnd();
@@ -7001,7 +7440,7 @@ public class Axes extends Plot {
             Coordinate p;
             for (int i = 0; i < aPG.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) aPG.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
 
@@ -7012,7 +7451,7 @@ public class Axes extends Plot {
                     newPList = (java.util.List<Coordinate>) aPG.getHoleLines().get(h);
                     for (int j = 0; j < newPList.size(); j++) {
                         p = newPList.get(j);
-                        gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                        gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
                     }
                 }
                 gl.glEnd();
@@ -7029,7 +7468,7 @@ public class Axes extends Plot {
             gl.glBegin(GL2.GL_POLYGON);
             for (int i = 0; i < aPG.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) aPG.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -7041,7 +7480,7 @@ public class Axes extends Plot {
             gl.glBegin(GL2.GL_LINE_STRIP);
             for (int i = 0; i < aPG.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) aPG.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -7073,7 +7512,7 @@ public class Axes extends Plot {
             gl.glBegin(GL2.GL_QUADS);
             for (int i = 0; i < aPG.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) aPG.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -7085,7 +7524,7 @@ public class Axes extends Plot {
             gl.glBegin(GL2.GL_LINE_STRIP);
             for (int i = 0; i < aPG.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) aPG.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -7117,7 +7556,7 @@ public class Axes extends Plot {
             gl.glBegin(GL2.GL_TRIANGLES);
             for (int i = 0; i < aPG.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) aPG.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -7129,7 +7568,7 @@ public class Axes extends Plot {
             gl.glBegin(GL2.GL_LINE_STRIP);
             for (int i = 0; i < aPG.getOutLine().size(); i++) {
                 p = ((java.util.List<Coordinate>) aPG.getOutLine()).get(i);
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -7163,7 +7602,7 @@ public class Axes extends Plot {
             gl.glBegin(GL2.GL_LINE_STRIP);
             for (int i = 0; i < 3; i++) {
                 p = points[i];
-                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.transform.zRender(p.z));
+                gl.glVertex3f(this.transform.xRender(p.x), this.transform.yRender(p.y), this.renderZ(p.z));
             }
             gl.glEnd();
         }
@@ -7175,6 +7614,190 @@ public class Axes extends Plot {
         for (Coordinate[] triangle : triangles) {
             this.drawTriangle(gl, triangle, pgb);
         }
+    }
+
+    /**
+     * Convert an axes data coordinate to the geographic position (lon/lat) used
+     * by the web map tiles. Plain axes and lon-lat map axes use the identity.
+     */
+    protected Coordinate getWebMapGeoPosition(Coordinate dataPosition) {
+        return dataPosition;
+    }
+
+    /**
+     * Project a geographic position (lon/lat) to the axes data coordinate.
+     */
+    protected Coordinate getWebMapDataPosition(Coordinate geoPosition) {
+        return geoPosition;
+    }
+
+    /**
+     * Web map scale (tile pixels per data unit) at the given zoom level.
+     */
+    protected double getWebMapScale(int zoom, double width, double height, WebMapImage wmi) {
+        Point2D center = wmi.getCenter();
+        TileFactoryInfo info = wmi.getTileFactory().getInfo();
+        double minx = center.getX() - width / 2.;
+        double miny = center.getY() - height / 2.;
+        double maxx = center.getX() + width / 2.;
+        double maxy = center.getY() + height / 2.;
+        GeoPosition pos1 = GeoUtil.getPosition(new Point2D.Double(minx, miny), zoom, info);
+        GeoPosition pos2 = GeoUtil.getPosition(new Point2D.Double(maxx, maxy), zoom, info);
+        Coordinate p1 = this.getWebMapDataPosition(new Coordinate(pos1.getLongitude(), pos1.getLatitude()));
+        Coordinate p2 = this.getWebMapDataPosition(new Coordinate(pos2.getLongitude(), pos2.getLatitude()));
+        if (pos2.getLongitude() - pos1.getLongitude() < 360.0 && pos2.getLongitude() <= 180) {
+            double xlen = Math.abs(p2.x - p1.x);
+            if (xlen == 0) {
+                return 0;
+            }
+            return width / xlen;
+        } else {
+            double ylen = Math.abs(p2.y - p1.y);
+            if (ylen == 0) {
+                return 0;
+            }
+            return height / ylen;
+        }
+    }
+
+    /**
+     * Draw a web map background layer: fetch the tiles covering the axes area
+     * and draw them as images (the same behaviour as the 2-D map plot).
+     */
+    protected void drawWebMap(GL2 gl, WebMapImage wmi) {
+        if (this.drawExtent == null || this.width <= 0 || this.height <= 0) {
+            return;
+        }
+        if (wmi.getTileFactory() == null || wmi.getTileFactory().getInfo() == null) {
+            return;
+        }
+        //Geographic center of the axes
+        Coordinate center = new Coordinate((this.drawExtent.minX + this.drawExtent.maxX) / 2,
+                (this.drawExtent.minY + this.drawExtent.maxY) / 2);
+        Coordinate geoCenter = this.getWebMapGeoPosition(center);
+        wmi.setAddressLocation(new GeoPosition(geoCenter.y, geoCenter.x));
+        TileFactoryInfo info = wmi.getTileFactory().getInfo();
+
+        //Screen area of the axes
+        Vector2f p0 = this.toScreen((float) this.drawExtent.minX, (float) this.drawExtent.minY, 0f);
+        Vector2f p1 = this.toScreen((float) this.drawExtent.maxX, (float) this.drawExtent.maxY, 0f);
+        double areaX = Math.min(p0.x, p1.x);
+        double areaY = Math.min(p0.y, p1.y);
+        double areaW = Math.abs(p1.x - p0.x);
+        double areaH = Math.abs(p1.y - p0.y);
+        if (areaW < 1 || areaH < 1) {
+            return;
+        }
+        //The axes scale: screen pixels per data unit
+        double xScale = areaW / Math.abs(this.drawExtent.maxX - this.drawExtent.minX);
+
+        //Choose the zoom level
+        int minZoom = info.getMinimumZoomLevel();
+        int maxZoom = info.getMaximumZoomLevel();
+        int newZoom = minZoom;
+        double scale = wmi.getWebMapScale();
+        int oldZoom = wmi.getZoom();
+        for (int i = maxZoom; i >= minZoom; i--) {
+            wmi.setZoom(i);
+            scale = this.getWebMapScale(i, areaW, areaH, wmi);
+            if (xScale < scale) {
+                newZoom = i;
+                break;
+            }
+        }
+        if (scale <= 0) {
+            wmi.setZoom(oldZoom);
+            return;
+        }
+        wmi.setWebMapScale(scale);
+        wmi.setZoom(newZoom);
+        Point2D tileCenter = wmi.getCenter();
+
+        //Screen pixels per tile pixel (the tiles are scaled to the axes scale)
+        double ratio = xScale / scale;
+        double viewportX = tileCenter.getX() - areaW / ratio / 2;
+        double viewportY = tileCenter.getY() - areaH / ratio / 2;
+        int tileSize = wmi.getTileFactory().getTileSize(newZoom);
+        Dimension mapSize = wmi.getTileFactory().getMapSize(newZoom);
+        int numWide = (int) (areaW / ratio / tileSize) + 2;
+        int numHigh = (int) (areaH / ratio / tileSize) + 2;
+        int tpx = (int) Math.floor(viewportX / tileSize);
+        int tpy = (int) Math.floor(viewportY / tileSize);
+        Tile loadListenerTile = null;
+        for (int x = 0; x <= numWide; x++) {
+            for (int y = 0; y <= numHigh; y++) {
+                int itpx = x + tpx;
+                int itpy = y + tpy;
+                if (itpy < 0 || itpy >= mapSize.getHeight()) {
+                    continue;
+                }
+                Tile tile = wmi.getTileFactory().getTile(itpx, itpy, newZoom);
+                if (!tile.isLoaded()) {
+                    tile.addUniquePropertyChangeListener("loaded", testWebMapListener());
+                    continue;
+                }
+                BufferedImage image = tile.getImage();
+                if (image == null) {
+                    continue;
+                }
+                double sx0 = areaX + (itpx * tileSize - viewportX) * ratio;
+                double sx1 = sx0 + tileSize * ratio;
+                double sy1 = areaY + areaH - (itpy * tileSize - viewportY) * ratio;
+                double sy0 = sy1 - tileSize * ratio;
+                //The screen y here is bottom-up (the same convention as
+                //toScreen), so use fromScreen (bottom-up) to get the data
+                //coordinates: screenToData expects the component (top-down) y
+                Vector2f d0 = this.fromScreen((float) sx0, (float) sy1);
+                Vector2f d1 = this.fromScreen((float) sx1, (float) sy0);
+                double xmin = Math.min(d0.x, d1.x);
+                double xmax = Math.max(d0.x, d1.x);
+                double ymin = Math.min(d0.y, d1.y);
+                double ymax = Math.max(d0.y, d1.y);
+                Graphic tg = GraphicFactory.createImage(image, xmin, xmax, ymin, ymax,
+                        0, "z", "nearest");
+                this.drawImage(gl, tg);
+            }
+        }
+    }
+
+    private PropertyChangeListener webMapListener;
+    private boolean webMapRepaintScheduled;
+
+    private PropertyChangeListener testWebMapListener() {
+        if (this.webMapListener == null) {
+            this.webMapListener = new PropertyChangeListener() {
+                @Override
+                public void propertyChange(PropertyChangeEvent evt) {
+                    if (!(Axes.this.drawable instanceof Component)) {
+                        return;
+                    }
+                    synchronized (Axes.this) {
+                        if (Axes.this.webMapRepaintScheduled) {
+                            return;
+                        }
+                        Axes.this.webMapRepaintScheduled = true;
+                    }
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            synchronized (Axes.this) {
+                                Axes.this.webMapRepaintScheduled = false;
+                            }
+                            Component c = (Component) Axes.this.drawable;
+                            if (c instanceof GLChartPanel) {
+                                //GLJPanel only refreshes its offscreen frame
+                                //when display() runs: use the same path as the
+                                //zoom/drag handlers instead of a plain repaint
+                                ((GLChartPanel) c).repaintNew();
+                            } else {
+                                c.repaint();
+                            }
+                        }
+                    });
+                }
+            };
+        }
+        return this.webMapListener;
     }
 
     private void drawImage(GL2 gl, Graphic graphic) {

@@ -930,6 +930,16 @@ public class ProjectionUtil {
                 }
                 break;
             case LINESTRING:
+                if (shape instanceof MultiLineString) {
+                    shapes = projectClipPolylineShape((MultiLineString) shape, fromProj, toProj);
+                } else {
+                    //A single part line (e.g. the contour lines of the chart
+                    //module): clip it as a one-part multi line
+                    shapes = projectClipPolylineShape(
+                            new MultiLineString(new LineString[]{(LineString) shape}),
+                            fromProj, toProj);
+                }
+                break;
             case MULTI_LINESTRING:
                 shapes = projectClipPolylineShape((MultiLineString) shape, fromProj, toProj);
                 break;
@@ -937,6 +947,16 @@ public class ProjectionUtil {
                 //shapes = projectCurvelineShape((CurveLineShape) shape, fromProj, toProj);
                 break;
             case POLYGON:
+                if (shape instanceof MultiPolygon) {
+                    shapes = projectClipPolygonShape((MultiPolygon) shape, fromProj, toProj);
+                } else {
+                    //A single part polygon (e.g. the contour polygons of the
+                    //chart module): clip it as a one-part multi polygon
+                    shapes = projectClipPolygonShape(
+                            new MultiPolygon(new Polygon[]{(Polygon) shape}),
+                            fromProj, toProj);
+                }
+                break;
             case MULTI_POLYGON:
             case RECTANGLE:
                 shapes = projectClipPolygonShape((MultiPolygon) shape, fromProj, toProj);

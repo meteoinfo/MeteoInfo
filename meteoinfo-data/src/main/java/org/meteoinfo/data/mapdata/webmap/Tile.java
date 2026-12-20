@@ -28,6 +28,12 @@ public class Tile extends AbstractBean {
 //    private static final Logger LOG = Logger.getLogger(Tile.class.getName());
 
     private boolean isLoading = false;
+
+    /**
+     * Set when a tile could not be loaded after all retries: such a tile is
+     * never requested again.
+     */
+    private boolean unrecoverable = false;
     static {
 //        LOG.setLevel(Level.OFF);
     }
@@ -107,8 +113,28 @@ public class Tile extends AbstractBean {
      */
     synchronized void setLoaded(boolean loaded) {
         boolean old = isLoaded();
+        if (loaded) {
+            this.unrecoverable = false;
+        }
         this.loaded = loaded;
         firePropertyChange("loaded", old, isLoaded());
+    }
+
+    /**
+     * Returns whether loading this tile has permanently failed (all retries
+     * were used up). Such a tile is not requested again.
+     * @return true if the tile is unrecoverable
+     */
+    public synchronized boolean isUnrecoverable() {
+        return unrecoverable;
+    }
+
+    /**
+     * Mark the tile as permanently failed.
+     * @param unrecoverable true if the tile should not be requested again
+     */
+    public synchronized void setUnrecoverable(boolean unrecoverable) {
+        this.unrecoverable = unrecoverable;
     }
     
     /**
@@ -138,7 +164,7 @@ public class Tile extends AbstractBean {
      */
     public BufferedImage getImage() {
         BufferedImage img = image.get();
-        if (img == null) {
+        if (img == null && !isUnrecoverable()) {
             setLoaded(false);
             dtf.startLoading(this);
         }

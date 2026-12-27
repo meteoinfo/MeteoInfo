@@ -83,6 +83,17 @@ public class FigureRenderer implements GLEventListener {
             return;
         }
 
+        //A frame may leave the viewport restricted to a plot or colorbar
+        //area, and clipping/masks changed by a graphic.  Reset the whole
+        //canvas before clearing: glClear only affects the current viewport
+        //and scissor box, so clearing a stale sub-rectangle would leave old
+        //pixels outside it as ghost outlines while the 3-D view rotates.
+        this.gl.glViewport(0, 0, Math.max(1, this.width), Math.max(1, this.height));
+        this.gl.glDisable(GL2.GL_SCISSOR_TEST);
+        this.gl.glColorMask(true, true, true, true);
+        this.gl.glDepthMask(true);
+        this.gl.glStencilMask(0xFF);
+
         java.awt.Color background = this.chart.getBackground();
         if (background != null) {
             float[] rgba = background.getRGBComponents(null);
@@ -93,7 +104,6 @@ public class FigureRenderer implements GLEventListener {
         }
         this.gl.glClear(GL2.GL_COLOR_BUFFER_BIT | GL2.GL_DEPTH_BUFFER_BIT
                 | GL2.GL_STENCIL_BUFFER_BIT);
-
         this.gl.glShadeModel(GL2.GL_SMOOTH);
         this.gl.glEnable(GL2.GL_BLEND);
         this.gl.glBlendFunc(GL2.GL_SRC_ALPHA, GL2.GL_ONE_MINUS_SRC_ALPHA);
@@ -119,6 +129,8 @@ public class FigureRenderer implements GLEventListener {
         }
 
         List<Axes> glPlots = this.chart.getGLPlots();
+        this.updateSharedTitleTopSpace(glPlots);
+        this.updateSharedTightInsets(glPlots);
         for (Axes glPlot : glPlots) {
             glPlot.reshape(drawable, 0, 0, this.width, this.height);
             // The chart has already cleared the shared color buffer.  Clearing
@@ -166,6 +178,98 @@ public class FigureRenderer implements GLEventListener {
         }
         tr.endRendering();
         tr.dispose();
+    }
+
+    /**
+     * Two axes with the same position must keep the same inner area even when
+     * only one of them has a title: compute the largest title top space per
+     * position group and share it among the group members.
+     */
+    private void updateSharedTitleTopSpace(List<Axes> plots) {
+        int n = plots.size();
+        if (n == 0) {
+            return;
+        }
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(1, 1,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = image.createGraphics();
+        try {
+            String[] keys = new String[n];
+            float[] spaces = new float[n];
+            boolean[] titled = new boolean[n];
+            java.util.Map<String, Float> group = new java.util.HashMap<>();
+            java.awt.geom.Rectangle2D area = new java.awt.geom.Rectangle2D.Double(
+                    0, 0, Math.max(1, this.width), Math.max(1, this.height));
+            for (int i = 0; i < n; i++) {
+                Axes p = plots.get(i);
+                spaces[i] = p.getTitleTopSpace(g);
+                titled[i] = p.getTitle() != null || p.getLeftTitle() != null
+                        || p.getRightTitle() != null;
+                java.awt.geom.Rectangle2D pos = p.getPositionArea(area);
+                keys[i] = Math.round(pos.getX()) + "," + Math.round(pos.getY()) + ","
+                        + Math.round(pos.getWidth()) + "," + Math.round(pos.getHeight());
+                if (titled[i]) {
+                    Float old = group.get(keys[i]);
+                    if (old == null || old < spaces[i]) {
+                        group.put(keys[i], spaces[i]);
+                    }
+                }
+            }
+            for (int i = 0; i < n; i++) {
+                Float sp = group.get(keys[i]);
+                plots.get(i).setSharedTitleTopSpace(sp == null ? -1.0f : sp);
+            }
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /**
+     * Overlaid axes created by twiny()/twinx() must use one plot box.  Their
+     * decorations live on opposite sides, so use the union of the tight
+     * insets of all same-position same-shrink axes for each member of the
+     * group.  Ordinary axes keep their own measured inset.
+     */
+    private void updateSharedTightInsets(List<Axes> plots) {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(1, 1,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = image.createGraphics();
+        try {
+            java.awt.geom.Rectangle2D area = new java.awt.geom.Rectangle2D.Double(
+                    0, 0, Math.max(1, this.width), Math.max(1, this.height));
+            int n = plots.size();
+            String[] keys = new String[n];
+            java.util.Map<String, Margin> group = new java.util.HashMap<>();
+            for (int i = 0; i < n; i++) {
+                Axes p = plots.get(i);
+                p.setSharedTightInset(null);
+                if (!p.isSameShrink()) {
+                    continue;
+                }
+                java.awt.geom.Rectangle2D outer = p.getOuterPositionArea(area);
+                keys[i] = Math.round(outer.getX()) + "," + Math.round(outer.getY())
+                        + "," + Math.round(outer.getWidth()) + ","
+                        + Math.round(outer.getHeight());
+                Margin m = p.getTightInset(g, outer);
+                Margin old = group.get(keys[i]);
+                if (old == null) {
+                    group.put(keys[i], new Margin(m.getLeft(), m.getRight(),
+                            m.getTop(), m.getBottom()));
+                } else {
+                    old.setLeft(Math.max(old.getLeft(), m.getLeft()));
+                    old.setRight(Math.max(old.getRight(), m.getRight()));
+                    old.setTop(Math.max(old.getTop(), m.getTop()));
+                    old.setBottom(Math.max(old.getBottom(), m.getBottom()));
+                }
+            }
+            for (int i = 0; i < n; i++) {
+                if (keys[i] != null) {
+                    plots.get(i).setSharedTightInset(group.get(keys[i]));
+                }
+            }
+        } finally {
+            g.dispose();
+        }
     }
 
     @Override

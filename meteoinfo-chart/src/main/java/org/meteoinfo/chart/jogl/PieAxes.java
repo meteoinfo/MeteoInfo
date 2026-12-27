@@ -1095,6 +1095,17 @@ public class PieAxes extends Axes {
      *
      * @param gl GL context
      */
+    /**
+     * The polar/pie background is the circle filled by drawBase; the
+     * rectangular axes area is not filled (white outside the circle).
+     *
+     * @param gl GL context
+     */
+    @Override
+    protected void drawBackground(GL2 gl) {
+        //No rectangular background: drawBase fills the polar circle
+    }
+
     @Override
     protected void drawBase(GL2 gl) {
         if (this.background == null || this.radius <= 0) {

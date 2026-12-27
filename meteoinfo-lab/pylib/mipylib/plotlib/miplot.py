@@ -175,6 +175,14 @@ def plot3(x, y, z, *args, **kwargs):
     return r
 
 
+def _is_cartesian_axes(ax):
+    #The JOGL Axes is also used for 2-D cartesian plots even though its
+    #axestype reports '3d' (one GL axis serves both frame sides in 2-D).
+    if isinstance(ax, (MapAxes, EarthAxes, PolarAxes)):
+        return False
+    return isinstance(ax, Axes) or ax.axestype == 'cartesian'
+
+
 @_copy_docstring_and_deprecators(Axes.semilogy)
 def semilogy(*args, **kwargs):
     global g_axes
@@ -184,7 +192,7 @@ def semilogy(*args, **kwargs):
     if g_axes is None:
         g_axes = axes()
     else:
-        if g_axes.axestype != 'cartesian':
+        if not _is_cartesian_axes(g_axes):
             g_axes = axes()
 
     r = g_axes.semilogy(*args, **kwargs)
@@ -202,7 +210,7 @@ def semilogx(*args, **kwargs):
     if g_axes is None:
         g_axes = axes()
     else:
-        if g_axes.axestype != 'cartesian':
+        if not _is_cartesian_axes(g_axes):
             g_axes = axes()
 
     r = g_axes.semilogx(*args, **kwargs)
@@ -220,7 +228,7 @@ def loglog(*args, **kwargs):
     if g_axes is None:
         g_axes = axes()
     else:
-        if g_axes.axestype != 'cartesian':
+        if not _is_cartesian_axes(g_axes):
             g_axes = axes()
 
     r = g_axes.loglog(*args, **kwargs)
@@ -1883,7 +1891,7 @@ def scatterm(*args, **kwargs):
     if g_axes is None:
         g_axes = axes()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.scatter(*args, **kwargs)
@@ -1929,7 +1937,7 @@ def plotm(*args, **kwargs):
     if g_axes is None:
         g_axes = axes()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.plot(*args, **kwargs)
@@ -1947,7 +1955,7 @@ def stationmodel(smdata, **kwargs):
     if g_axes is None:
         g_axes = axes()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.stationmodel(smdata, **kwargs)
@@ -1965,7 +1973,7 @@ def imshowm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.imshow(*args, **kwargs)
@@ -1984,7 +1992,7 @@ def contourm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.contour(*args, **kwargs)
@@ -2003,7 +2011,7 @@ def contourfm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.contourf(*args, **kwargs)
@@ -2022,7 +2030,7 @@ def pcolorm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.pcolor(*args, **kwargs)
@@ -2041,7 +2049,7 @@ def gridshowm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.gridshow(*args, **kwargs)
@@ -2060,7 +2068,7 @@ def quiverm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.quiver(*args, **kwargs)
@@ -2085,7 +2093,7 @@ def barbsm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.barbs(*args, **kwargs)
@@ -2103,7 +2111,7 @@ def streamplotm(*args, **kwargs):
     if g_axes is None:
         g_axes = axesm()
     else:
-        if g_axes.axestype != 'map':
+        if not isinstance(g_axes, (MapAxes, MapAxes2D)):
             g_axes = axesm()
 
     r = g_axes.streamplot(*args, **kwargs)

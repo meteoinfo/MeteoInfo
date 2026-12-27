@@ -582,6 +582,10 @@ public class Figure {
                     if (!glLayout) {
                         Rectangle2D graphArea = plot.getPositionArea();
                         plot.setGraphArea(graphArea);
+                    } else {
+                        //The GL frame is rendered by JOGL: draw only the 2-D map
+                        //annotations (scale bar / north arrow) over it
+                        ((Axes) plot).drawOverlay(g, area);
                     }
                 } else {
                     plot.draw(g, area);

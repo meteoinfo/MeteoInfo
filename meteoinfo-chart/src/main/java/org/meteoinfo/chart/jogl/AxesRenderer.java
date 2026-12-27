@@ -107,10 +107,18 @@ public class AxesRenderer implements GLEventListener {
         this.plot.updateSurfaceScale(drawable);
         if (this.plot.is2D()) {
             boolean oldDisplayZ = this.plot.displayZ;
+            float oldAngleX = this.plot.angleX;
+            float oldAngleY = this.plot.angleY;
             this.plot.displayZ = false;
             this.plot.angleX = 0.f;
             this.plot.angleY = 0.f;
             this.display3D(drawable);
+            //Restore the camera angles: zeroing them is only for this 2-D
+            //rendering. Otherwise the first display of an empty 3-D axes
+            //(before any graphic is added) would zero the camera for good and
+            //the following 3-D graphics would be shown flat (near-top view).
+            this.plot.angleX = oldAngleX;
+            this.plot.angleY = oldAngleY;
             this.plot.displayZ = oldDisplayZ;
         } else {
             this.display3D(drawable);
@@ -218,12 +226,16 @@ public class AxesRenderer implements GLEventListener {
             this.plot.drawGraphics(gl, graphic);
         }
 
+        if (this.plot instanceof MapAxes) {
+            //Projection boundary line (outline of the projected domain). It is
+            //drawn above the data with depth testing disabled, but must still
+            //be clipped to the displayed axes extent like the map layers;
+            //otherwise zooming with xlim/ylim leaves the full projection
+            //outline over the margins and outside the axes frame.
+            ((MapAxes) this.plot).drawBoundary(gl);
+        }
         if (this.plot.clipPlane) {
             this.plot.disableClipPlane(gl);
-        }
-        if (this.plot instanceof MapAxes) {
-            //Projection boundary line (outline of the projected domain)
-            ((MapAxes) this.plot).drawBoundary(gl);
         }
         if (this.plot.lighting.isEnable()) {
             this.plot.lighting.stop(gl);
@@ -234,6 +246,21 @@ public class AxesRenderer implements GLEventListener {
 
         this.plot.drawAxis(gl);
         this.plot.drawAllZAxis(gl);
+        if (this.plot.is2D() && !(this.plot instanceof PieAxes)) {
+            //Redraw the 2-D frame above the data graphics: the fills of map
+            //layers would otherwise cover the top/right frame sides (the
+            //bottom and left sides are redrawn by drawAxis).
+            //Polar/pie axes override drawBase/drawBox (background circle,
+            //no box): they must not be redrawn above their own data.
+            gl.glDepthFunc(GL2.GL_ALWAYS);
+            if (this.plot.drawBase) {
+                this.plot.drawBase(gl);
+            }
+            if (this.plot.boxed) {
+                this.plot.drawBox(gl);
+            }
+            gl.glDepthFunc(GL2.GL_LEQUAL);
+        }
         this.plot.drawTexts(gl);
 
         gl.glPopMatrix();
@@ -287,7 +314,10 @@ public class AxesRenderer implements GLEventListener {
         try {
             Rectangle2D outer = this.plot.getOuterPositionArea(
                     new Rectangle2D.Double(0, 0, width, height));
-            tight = this.plot.getTightInset(mg, outer);
+            tight = this.plot.getSharedTightInset();
+            if (tight == null) {
+                tight = this.plot.getTightInset(mg, outer);
+            }
             this.plot.setTightInset(tight);
         } finally {
             mg.dispose();
@@ -295,6 +325,30 @@ public class AxesRenderer implements GLEventListener {
 
         Rectangle2D dataArea = this.plot.getPositionArea(
                 new Rectangle2D.Double(0, 0, width, height));
+        float titleSpace = this.plot.getSharedTitleTopSpace();
+        if (titleSpace < 0 && (this.plot.getTitle() != null || this.plot.getLeftTitle() != null
+                || this.plot.getRightTitle() != null)) {
+            //If the title block would not fit between the axes top and the
+            //canvas top (e.g. an axes position close to the top), shrink the
+            //axes from the top so the title is fully shown.
+            java.awt.image.BufferedImage titleMeasure = new java.awt.image.BufferedImage(1, 1,
+                    java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D tg = titleMeasure.createGraphics();
+            titleSpace = this.plot.getTitleTopSpace(tg);
+            tg.dispose();
+        }
+        if (titleSpace > 0) {
+            //titleSpace is shared by the axes with the same position (set by
+            //FigureRenderer): all of them keep the same inner area
+            double dy = titleSpace - dataArea.getY();
+            if (dy > 0 && dy < dataArea.getHeight() * 0.8) {
+                dataArea = new Rectangle2D.Double(dataArea.getX(), dataArea.getY() + dy,
+                        dataArea.getWidth(), dataArea.getHeight() - dy);
+                //the shrink broke the equal aspect (e.g. a polar circle):
+                //apply the aspect rule again so circles stay circular
+                dataArea = this.plot.adjustAspectRatio(dataArea);
+            }
+        }
         this.plot.setPositionArea(dataArea);
         this.plot.setGraphArea(dataArea);
         this.dataArea = dataArea;
@@ -310,6 +364,28 @@ public class AxesRenderer implements GLEventListener {
                 width - dataArea.getX() - dataArea.getWidth());
         double bottom = Math.min(margin,
                 height - dataArea.getY() - dataArea.getHeight());
+        if (this.plot.is2D()) {
+            //Axes shifted outward (yaxis/xaxis(..., shift=N)): enlarge the
+            //render area on that side so the shifted tick labels / axis label
+            //stay inside the viewport and are not clipped
+            if (this.plot.yAxis.isVisible()
+                    && this.plot.yAxis.getPositionType()
+                            == org.meteoinfo.chart.axis.PositionType.OUTERWARD) {
+                double s = this.plot.yAxis.getPosition() * this.plot.dpiScale;
+                if (s > 0) {
+                    left = Math.min(left + s, dataArea.getX());
+                }
+            }
+            if (this.plot.xAxis.isVisible()
+                    && this.plot.xAxis.getPositionType()
+                            == org.meteoinfo.chart.axis.PositionType.OUTERWARD) {
+                double s = this.plot.xAxis.getPosition() * this.plot.dpiScale;
+                if (s > 0) {
+                    bottom = Math.min(bottom + s,
+                            height - dataArea.getY() - dataArea.getHeight());
+                }
+            }
+        }
         if (!this.plot.legends.isEmpty()) {
             // The tight inset already reserves the colorbar room, so the
             // viewport must include it as well - otherwise the colorbar is

@@ -49,8 +49,12 @@ public class MapAxes extends Axes {
      */
     public MapAxes(ProjectionInfo projInfo) {
         super();
-        //A projected map must keep its shape: no stretch-to-fill by default.
-        this.stretchToFill = false;
+        //3-D map axes use aspect='xy_equal' by default, which pads the x-y
+        //extent to equal units (a square footprint in the data cube). Keep the
+        //normal axes behaviour and stretch the projected box to fill the axes
+        //area; otherwise the box stays a small cube in the middle of the area
+        //and the x-y plane looks tiny compared with the z axis.
+        this.stretchToFill = true;
         this.gridLine = new MapGridLine3D();
         this.projInfo = projInfo;
         this.updateAxisTypes();

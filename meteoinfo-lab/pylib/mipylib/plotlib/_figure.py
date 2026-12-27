@@ -116,6 +116,52 @@ class Figure(JFigure, _FigureBase):
         else:
             self.stale = True
 
+    def _get_render_panel(self):
+        """
+        Get the chart panel which renders this figure.
+
+        Rendering code was decoupled from the figure model, so image export
+        and view-image methods live on GLChartPanel now.  In the GUI this is
+        the panel created by show(); when the figure was never shown (for
+        example in batch mode) create an off-screen chart panel on demand.
+        """
+        panel = self._get_panel()
+        if panel is None:
+            panel = GLChartPanel(self, self.width, self.height)
+        return panel
+
+    def saveImage(self, *args):
+        """
+        Save the figure to an image file.
+
+        Delegates to the chart panel which owns the rendering code.
+        """
+        return self._get_render_panel().saveImage(*args)
+
+    def saveImageSleep(self, *args):
+        """
+        Save the figure to an image file, waiting for web map tiles.
+        """
+        return self._get_render_panel().saveImageSleep(*args)
+
+    def saveImage_Jpeg(self, *args):
+        """
+        Save the figure to a JPEG image file.
+        """
+        return self._get_render_panel().saveImage_Jpeg(*args)
+
+    def getViewImage(self):
+        """
+        Get the view image.
+        """
+        return self._get_render_panel().getViewImage()
+
+    def paintViewImage(self, *args):
+        """
+        Paint and get the view image.
+        """
+        return self._get_render_panel().paintViewImage(*args)
+
     @property
     def facecolor(self):
         """

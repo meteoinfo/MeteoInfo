@@ -20,6 +20,7 @@ import org.meteoinfo.geometry.legend.ColorBreak;
 import org.meteoinfo.geometry.legend.ColorBreak;
 import org.meteoinfo.geometry.legend.ColorBreakCollection;
 import org.meteoinfo.geometry.legend.PolylineBreak;
+import org.meteoinfo.geometry.legend.StreamlineBreak;
 import org.meteoinfo.geometry.legend.LegendScheme;
 import org.meteoinfo.geometry.GeometryType;
 import org.meteoinfo.geometry.special.WindArrow3D;
@@ -369,7 +370,7 @@ public class SphericalTransform {
         PolylineBreak defaultBreak = null;
         for (Graphic child : graphics.getGraphics()) {
             Geometry shape = child.getGeometry();
-            PolylineBreak lineBreak = getPolylineBreak(child.getLegendBreak());
+            PolylineBreak lineBreak = getEarthLineBreak(child.getLegendBreak());
             if (shape instanceof LineString) {
                 lines.add(new LineGraphic((LineString) shape, lineBreak));
             } else if (shape instanceof MultiLineString) {
@@ -414,6 +415,30 @@ public class SphericalTransform {
             return getPolylineBreak(((ColorBreakCollection) cb).get(0));
         }
         return new PolylineBreak();
+    }
+
+    /**
+     * Line breaks used by the globe's cone renderer.  Unlike the screen-space
+     * arrow heads used on ordinary 3-D axes, a cone is built in the normalised
+     * scene units by multiplying the streamline head dimensions by a fixed
+     * world scale.  Reusing the larger pixel-sized defaults for that renderer
+     * makes cones several times too large on the globe, so keep the compact
+     * legacy head size there.
+     */
+    private static PolylineBreak getEarthLineBreak(ColorBreak cb) {
+        PolylineBreak lineBreak = getPolylineBreak(cb);
+        if (lineBreak instanceof StreamlineBreak) {
+            StreamlineBreak src = (StreamlineBreak) lineBreak;
+            StreamlineBreak out = new StreamlineBreak(src);
+            out.setArrowHeadWidth(Math.min(src.getArrowHeadWidth(), 1.0f));
+            out.setArrowHeadLength(Math.min(src.getArrowHeadLength(), 2.5f));
+            out.setArrowOverhang(src.getArrowOverhang());
+            out.setArrowFillColor(src.getArrowFillColor());
+            out.setArrowOutlineColor(src.getArrowOutlineColor());
+            out.setInterval(src.getInterval());
+            return out;
+        }
+        return lineBreak;
     }
 
     /**

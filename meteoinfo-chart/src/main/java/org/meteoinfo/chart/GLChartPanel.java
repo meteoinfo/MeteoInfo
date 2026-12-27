@@ -102,7 +102,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
      * @param chart Chart
      */
     public GLChartPanel(Figure chart) {
-        super(createCapabilities(true, true, 4));
+        super(createCapabilities(true, false, 0));
 
         //this.setBackground(Color.white);
         this.setBackground(Color.lightGray);
@@ -538,7 +538,6 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
             // GLJPanel needs a fresh GL frame and a fresh AWT composition.
             // Redrawing once can leave the previous transparent point layer in
             // the composited window until the next repaint.
-            this.display();
             this.display();
             this.repaint();
             return;
@@ -1058,7 +1057,11 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                                 }
                                 glPlot.setAngleY(rotation);
                             }
-                            this.repaint();
+                            //Refresh the GL frame and AWT composition.  A
+                            //plain repaint can leave semi-transparent layers
+                            //from the previous camera visible as ghost
+                            //outlines while the 3-D view is dragged.
+                            this.repaintNew();
                         } else if (SwingUtilities.isRightMouseButton(e)) {
                             Dimension size = e.getComponent().getSize();
                             float shift = 360.0f * ((float) (this.mouseLastPos.x - x) / size.width);
@@ -1089,7 +1092,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                                 }
                                 glPlot.setPitchAngle(pitch);
                             }
-                            this.repaint();
+                            this.repaintNew();
                         }
                     }
                 }
@@ -1216,6 +1219,68 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
         }
     }
 
+    /**
+     * Compute the draw extent for one mouse-wheel zoom step on a GL axes.
+     * A 2-D view has no visible Z direction, so wheel zooming must leave its
+     * Z limits alone (including when Shift or the zoomXY mode would otherwise
+     * zoom Z in a 3-D view).
+     *
+     * @param glPlot target GL axes
+     * @param wheelRotation mouse-wheel rotation
+     * @param shiftDown whether Shift is held
+     * @param zoomXYOnly whether the panel's zoomXY option is enabled
+     * @return the new draw extent
+     */
+    static Extent getWheelZoomExtent(Axes glPlot, int wheelRotation,
+                                     boolean shiftDown, boolean zoomXYOnly) {
+        Extent extent = glPlot.getDrawExtent();
+        //float zoomF = 1 + e.getWheelRotation() / 10.0f;
+        float zoomF = wheelRotation / 10.0f;
+        double dx = extent.getWidth() * zoomF;
+        double dy = extent.getHeight() * zoomF;
+        // Do not let a zoom-in step collapse or invert the draw extent.
+        // An inverted extent produces invalid axis/tick geometry and an
+        // extra stray line at some zoom levels.
+        if (zoomF < 0) {
+            dx = Math.max(dx, -extent.getWidth() * 0.45);
+            dy = Math.max(dy, -extent.getHeight() * 0.45);
+        }
+        if (glPlot.is2D()) {
+            //The automatic 2-D view draws only X/Y; in particular it must not
+            //alter explicit zlim() values that will be used after view(3).
+            extent = extent.extend(dx, dy, 0);
+        } else if (glPlot instanceof EarthAxes) {
+            double dz = extent.getZLength() * zoomF;
+            if (zoomF < 0) {
+                dz = Math.max(dz, -extent.getZLength() * 0.45);
+            }
+            extent = extent.extend(dx, dy, dz);
+        } else {
+            if (zoomXYOnly) {
+                if (shiftDown) {
+                    double dz = extent.getZLength() * zoomF;
+                    if (zoomF < 0) {
+                        dz = Math.max(dz, -extent.getZLength() * 0.45);
+                    }
+                    extent = extent.extend(dx, dy, dz);
+                } else {
+                    extent = extent.extend(dx, dy, 0);
+                }
+            } else {
+                if (shiftDown) {
+                    extent = extent.extend(dx, dy, 0);
+                } else {
+                    double dz = extent.getZLength() * zoomF;
+                    if (zoomF < 0) {
+                        dz = Math.max(dz, -extent.getZLength() * 0.45);
+                    }
+                    extent = extent.extend(dx, dy, dz);
+                }
+            }
+        }
+        return extent;
+    }
+
     void onMouseWheelMoved(MouseWheelEvent e) {
         Plot plot = selPlot(e.getX(), e.getY());
 
@@ -1283,47 +1348,8 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
             }
         } else if (plot instanceof Axes) {
             Axes glPlot = (Axes) plot;
-            Extent extent = glPlot.getDrawExtent();
-            //float zoomF = 1 + e.getWheelRotation() / 10.0f;
-            float zoomF = e.getWheelRotation() / 10.0f;
-            double dx = extent.getWidth() * zoomF;
-            double dy = extent.getHeight() * zoomF;
-            // Do not let a zoom-in step collapse or invert the draw extent.
-            // An inverted extent produces invalid axis/tick geometry and an
-            // extra stray line at some zoom levels.
-            if (zoomF < 0) {
-                dx = Math.max(dx, -extent.getWidth() * 0.45);
-                dy = Math.max(dy, -extent.getHeight() * 0.45);
-            }
-            if (glPlot instanceof EarthAxes) {
-                double dz = extent.getZLength() * zoomF;
-                if (zoomF < 0) {
-                    dz = Math.max(dz, -extent.getZLength() * 0.45);
-                }
-                extent = extent.extend(dx, dy, dz);
-            } else {
-                if (this.zoomXY) {
-                    if (e.isShiftDown()) {
-                        double dz = extent.getZLength() * zoomF;
-                        if (zoomF < 0) {
-                            dz = Math.max(dz, -extent.getZLength() * 0.45);
-                        }
-                        extent = extent.extend(dx, dy, dz);
-                    } else {
-                        extent = extent.extend(dx, dy, 0);
-                    }
-                } else {
-                    if (e.isShiftDown()) {
-                        extent = extent.extend(dx, dy, 0);
-                    } else {
-                        double dz = extent.getZLength() * zoomF;
-                        if (zoomF < 0) {
-                            dz = Math.max(dz, -extent.getZLength() * 0.45);
-                        }
-                        extent = extent.extend(dx, dy, dz);
-                    }
-                }
-            }
+            Extent extent = getWheelZoomExtent(glPlot, e.getWheelRotation(),
+                    e.isShiftDown(), this.zoomXY);
 
             if (extent.getWidth() <= 0 || extent.getHeight() <= 0) {
                 return;

@@ -846,6 +846,7 @@ class Axes3DGL(Axes3D):
         ls = kwargs.pop('symbolspec', None)
         cmap = plotutil.getcolormap(**kwargs)
         density = kwargs.pop('density', 4)
+        pipe = kwargs.pop('pipe', False)
         iscolor = False
         cdata = None
         if len(args) < 6:
@@ -898,10 +899,18 @@ class Axes3DGL(Axes3D):
                 ls = LegendManage.createSingleSymbolLegendScheme(GeometryType.LINESTRING, c, 1)
             ls = plotutil.setlegendscheme_line(ls, **kwargs)
 
-        if not kwargs.has_key('headwidth'):
-            kwargs['headwidth'] = 1
-        if not kwargs.has_key('headlength'):
-            kwargs['headlength'] = 2.5 * kwargs['headwidth']
+        if pipe:
+            if not kwargs.has_key('headwidth'):
+                kwargs['headwidth'] = 1
+            if not kwargs.has_key('headlength'):
+                kwargs['headlength'] = 2.5 * kwargs['headwidth']
+        else:
+            if not kwargs.has_key('headwidth'):
+                kwargs['headwidth'] = 8
+            if not kwargs.has_key('overhang'):
+                kwargs['overhang'] = 0.5
+            if not kwargs.has_key('interval'):
+                kwargs['interval'] = 5
         for i in range(ls.getBreakNum()):
             lb = plotutil.line2stream(ls.getLegendBreak(i), **kwargs)
             ls.setLegendBreak(i, lb)
@@ -927,7 +936,6 @@ class Axes3DGL(Axes3D):
             graphics.setUsingLight(lighting)
 
         # Pipe
-        pipe = kwargs.pop('pipe', False)
         if pipe:
             radius = kwargs.pop('radius', 0.02)
             steps = kwargs.pop('steps', 48)
@@ -1012,9 +1020,9 @@ class Axes3DGL(Axes3D):
             ls = plotutil.setlegendscheme_line(ls, **kwargs)
 
         if not kwargs.has_key('headwidth'):
-            kwargs['headwidth'] = 1
-        if not kwargs.has_key('headlength'):
-            kwargs['headlength'] = 2.5
+            kwargs['headwidth'] = 8
+        if not kwargs.has_key('overhang'):
+            kwargs['overhang'] = 0.5
         for i in range(ls.getBreakNum()):
             lb = plotutil.line2stream(ls.getLegendBreak(i), **kwargs)
             ls.setLegendBreak(i, lb)
@@ -1427,6 +1435,10 @@ class Axes3DGL(Axes3D):
         :param y: (*array_like*) Optional. Y coordinate array.
         :param z: (*array_like*) 2-D z value array.
         :param cmap: (*string*) Color map string.
+        :param facecolor: (*color or str*) Face color. Default is ``None`` for an
+            unfilled mesh; use ``'interp'`` for z-interpolated face colors.
+        :param edgecolor: (*color or str*) Edge color. Default is ``'interp'`` for
+            z-interpolated edge colors; use ``None`` or ``'none'`` to hide edges.
 
         :returns: Legend
         """
@@ -1477,20 +1489,21 @@ class Axes3DGL(Axes3D):
                     kwargs['facecolor'] = facecolor
         else:
             kwargs['facecolor'] = None
-        edgecolor = kwargs.pop('edgecolor', None)
-        edge_interp = None
-        if edgecolor is not None:
+        edge_interp = True
+        if 'edgecolor' in kwargs.keys():
+            edgecolor = kwargs.pop('edgecolor')
             edge_interp = (edgecolor == 'interp')
             if not edge_interp:
-                if edgecolor not in ['flat', 'texturemap', 'none']:
+                if edgecolor is None or edgecolor == 'none':
+                    kwargs['edgecolor'] = None
+                elif edgecolor not in ['flat', 'texturemap']:
                     kwargs['edgecolor'] = edgecolor
         plotutil.setlegendscheme(ls, **kwargs)
         graphics = GraphicFactory.surface(x.asarray(), y.asarray(), z.asarray(), ls)
         graphics.setMesh(True)
         if face_interp:
             graphics.setFaceInterp(face_interp)
-        if edge_interp:
-            graphics.setEdgeInterp(edge_interp)
+        graphics.setEdgeInterp(edge_interp)
         visible = kwargs.pop('visible', True)
         if visible:
             self.add_graphic(graphics)

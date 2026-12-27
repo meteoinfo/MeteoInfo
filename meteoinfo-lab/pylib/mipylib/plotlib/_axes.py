@@ -671,7 +671,7 @@ class Axes(object):
         ax = self._axes
         if axistype == 'lon':
             axis = LonLatAxis(ax.getXAxis())
-            axis.setLongitude(False)
+            axis.setLongitude(True)
             ax.setXAxis(axis)
         elif axistype == 'lat':
             axis = LonLatAxis(ax.getXAxis())
@@ -928,16 +928,24 @@ class Axes(object):
         
         :returns: The second axes
         """
-        self._axes.getAxis(Location.RIGHT).setVisible(False)
+        #The JOGL axes shares one Y axis object between both sides.  Hide only
+        #the right frame side and overlay another transparent JOGL axes whose
+        #Y axis is drawn on the right.  The old Axes2D overlay is not rendered
+        #by the GL panel.
+        self._axes.setRightAxisVisible(False)
         self._axes.setSameShrink(True)
-        ax2 = Axes2D()
+        ax2 = Axes()
         ax2._axes.setSameShrink(True)
         ax2._axes.setPosition(self.position)
+        ax2._axes.setOuterPosition(self._axes.getOuterPosition())
         ax2._axes.setOuterPosActive(self._axes.isOuterPosActive())
-        ax2._axes.getAxis(Location.BOTTOM).setVisible(False)
-        ax2._axes.getAxis(Location.LEFT).setVisible(False)
-        ax2._axes.getAxis(Location.TOP).setVisible(False)
-        axis = ax2._axes.getAxis(Location.RIGHT)
+        ax2._axes.setBackground(None)
+        ax2._axes.setDrawBase(False)
+        ax2._axes.setBoxed(False)
+        ax2._axes.setRightYAxis(True)
+        ax2._axes.getXAxis().setVisible(False)
+        axis = ax2._axes.getYAxis()
+        axis.setVisible(True)
         axis.setDrawTickLine(True)
         axis.setDrawTickLabel(True)
         axis.setDrawLabel(True)
@@ -950,16 +958,24 @@ class Axes(object):
         
         :returns: The second axes
         """
-        self._axes.getAxis(Location.TOP).setVisible(False)
+        #The JOGL axes uses one axis object for the bottom and top sides.  Hide
+        #only the top frame side and draw the twin as another JOGL axes at the
+        #same position, with its X axis moved to the top.  (The old Axes2D
+        #overlay is ignored by the GL renderer.)
+        self._axes.setTopAxisVisible(False)
         self._axes.setSameShrink(True)
-        ax2 = Axes2D()
+        ax2 = Axes()
         ax2._axes.setSameShrink(True)
         ax2._axes.setPosition(self.position)
+        ax2._axes.setOuterPosition(self._axes.getOuterPosition())
         ax2._axes.setOuterPosActive(self._axes.isOuterPosActive())
-        ax2._axes.getAxis(Location.BOTTOM).setVisible(False)
-        ax2._axes.getAxis(Location.LEFT).setVisible(False)
-        ax2._axes.getAxis(Location.RIGHT).setVisible(False)
-        axis = ax2._axes.getAxis(Location.TOP)
+        ax2._axes.setBackground(None)
+        ax2._axes.setDrawBase(False)
+        ax2._axes.setBoxed(False)
+        ax2._axes.setTopXAxis(True)
+        ax2._axes.getYAxis().setVisible(False)
+        axis = ax2._axes.getXAxis()
+        axis.setVisible(True)
         axis.setDrawTickLine(True)
         axis.setDrawTickLabel(True)
         axis.setDrawLabel(True)
@@ -1027,6 +1043,14 @@ class Axes(object):
             locs = [Location.BOTTOM]
         else:
             locs = [Location.BOTTOM, Location.TOP]
+        if self.axestype == '3d' and not visible is None:
+            # A single jogl axis serves both sides: the top frame side has its
+            # own switch, so hiding the top side keeps the bottom axis
+            if location == 'top':
+                self._axes.setTopAxisVisible(visible)
+                visible = None
+            elif location == 'both':
+                self._axes.setTopAxisVisible(visible)
         axislist = []
         if self.axestype == '3d':
             axislist.append(self._axes.getXAxis())
@@ -1151,6 +1175,14 @@ class Axes(object):
             locs = [Location.RIGHT]
         else:
             locs = [Location.LEFT, Location.RIGHT]
+        if self.axestype == '3d' and not visible is None:
+            # A single jogl axis serves both sides: the right frame side has its
+            # own switch, so hiding the right side keeps the left axis
+            if location == 'right':
+                self._axes.setRightAxisVisible(visible)
+                visible = None
+            elif location == 'both':
+                self._axes.setRightAxisVisible(visible)
         axislist = []
         if self.axestype == '3d':
             axislist.append(self._axes.getYAxis())
@@ -1475,7 +1507,11 @@ class Axes(object):
                 b = True
 
         axis = kwargs.pop('axis', 'all')
+        if isinstance(b, basestring):
+            # Accept 'on'/'off' strings, like the 2D axes grid()
+            b = b.lower() not in ('off', 'false', 'no', '0')
         if b is not None:
+            b = bool(b)
             if axis == 'all':
                 gridline.setDrawXLine(b)
                 gridline.setDrawYLine(b)
@@ -1573,6 +1609,15 @@ class Axes(object):
           'k'        black
           =========  =====
         """
+        #On a 3-D axes, ax.plot(x, y, z, ...) is the familiar Matplotlib
+        #spelling of a 3-D line.  The two-dimensional multi-series parser
+        #below would otherwise consume z as the x data of a second series.
+        if len(args) == 3 and not isinstance(args[2], basestring):
+            return self.plot3(args[0], args[1], args[2], **kwargs)
+        if len(args) == 4 and not isinstance(args[2], basestring) \
+                and isinstance(args[3], basestring):
+            return self.plot3(args[0], args[1], args[2], args[3], **kwargs)
+
         xdatalist = []
         ydatalist = []
         styles = []
@@ -2585,7 +2630,95 @@ class Axes(object):
 
             return mlist, bins, barbreaklist
 
-    def stem(self, x, y, z, s=8, c='b', marker='o', alpha=None, linewidth=None, 
+    def stem(self, *args, **kwargs):
+        """
+        Make a stem plot.
+
+        A stem plot plots vertical lines at each x location from the baseline to y,
+        and places a marker there. Two forms are supported:
+
+            stem(y) - x positions are the indices 0, 1, ..., len(y) - 1.
+            stem(x, y) - the 2D stem plot.
+            stem(x, y, z) - the 3D stem plot.
+
+        :param x: (*array_like*) The x-positions of the stems.
+        :param y: (*array_like*) The y-values of the stem heads.
+        :param z: (*array_like*) Optional, the z values of a 3D stem plot.
+        :param bottom: (*array_like*) Optional, The y-position of the baseline.
+        :param linefmt: (*dict*) Optional, stem line format.
+        :param markerfmt: (*dict*) Optional, stem marker format.
+        :param basefmt: (*dict*) Optional, baseline format.
+        :param color: (*Color*) Optional, the color of the stem.
+
+        :returns: Stem line legend break for a 2D stem plot, stem graphics for
+            a 3D stem plot.
+        """
+        if len(args) >= 3 or 'z' in kwargs:
+            return self._stem3(*args, **kwargs)
+        return self._stem2d(*args, **kwargs)
+
+    def _stem2d(self, *args, **kwargs):
+        """
+        Make a 2D stem plot.
+        """
+        # Add data series
+        label = kwargs.pop('label', 'S_0')
+        xdata = None
+        if len(args) == 1:
+            ydata = args[0]
+        else:
+            xdata = args[0]
+            ydata = args[1]
+
+        if xdata is None:
+            xdata = []
+            for i in range(1, len(args[0]) + 1):
+                xdata.append(i)
+        xdata = plotutil.getplotdata(xdata)
+        ydata = plotutil.getplotdata(ydata)
+        bottom = kwargs.pop('bottom', 0)
+
+        # Set plot data styles
+        from org.meteoinfo.geometry.legend import PointBreak
+        color = kwargs.pop('color', None)
+        if not color is None:
+            color = plotutil.getcolor(color)
+        linefmt = kwargs.pop('linefmt', None)
+        if linefmt is None:
+            linefmt = PolylineBreak()
+            linefmt.setColor(color is None and Color.red or color)
+        else:
+            linefmt = plotutil.getlegendbreak('line', **linefmt)[0]
+        linefmt.setCaption(label)
+        markerfmt = kwargs.pop('markerfmt', None)
+        if markerfmt is None:
+            markerfmt = PointBreak()
+            markerfmt.setOutlineColor(color is None and Color.red or color)
+            markerfmt.setDrawFill(False)
+        else:
+            markerfmt = plotutil.getlegendbreak('point', **markerfmt)[0]
+        basefmt = kwargs.pop('basefmt', None)
+        if basefmt is None:
+            basefmt = PolylineBreak()
+            basefmt.setColor(color is None and Color.red or color)
+        else:
+            basefmt = plotutil.getlegendbreak('line', **basefmt)[0]
+
+        # Create stem graphics
+        graphics = GraphicFactory.createStems(xdata, ydata, linefmt, markerfmt, \
+                                              basefmt, bottom)
+
+        antialias = kwargs.pop('antialias', None)
+        if antialias is not None:
+            graphics.setAntiAlias(antialias)
+
+        zorder = kwargs.pop('zorder', None)
+        self.add_graphic(graphics, zorder=zorder)
+        self._axes.setAutoExtent()
+
+        return linefmt
+
+    def _stem3(self, x, y, z, s=8, c='b', marker='o', alpha=None, linewidth=None, 
                 verts=None, **kwargs):
         """
         Make a 3D scatter plot of x, y and z, where x, y and z are sequence like objects of the same lengths.
@@ -2796,8 +2929,10 @@ class Axes(object):
         visible = kwargs.pop('visible', True)
         if visible:
             self.add_graphic(igraphic)
-            #The contours set the axes range (like the 2-D map axes)
-            self.set_draw_extent(igraphic.getExtent())
+            #The contours set the axes range (like the 2-D map axes); on a
+            #3-D axes the range is the combined extent of all graphics
+            if self._axes.is2D():
+                self.set_draw_extent(igraphic.getExtent())
         return igraphic
 
     def clabel(self, layer, **kwargs):
@@ -2965,8 +3100,10 @@ class Axes(object):
         visible = kwargs.pop('visible', True)
         if visible:
             self.add_graphic(igraphic, zorder=order)
-            #The contours set the axes range (like the 2-D map axes)
-            self.set_draw_extent(igraphic.getExtent())
+            #The contours set the axes range (like the 2-D map axes); on a
+            #3-D axes the range is the combined extent of all graphics
+            if self._axes.is2D():
+                self.set_draw_extent(igraphic.getExtent())
         return igraphic
 
     def imshow(self, *args, **kwargs):
@@ -3105,6 +3242,12 @@ class Axes(object):
             graphics = GraphicFactory.createImage(x, y, rgbdata, offset, zdir, interpolation)
             ls = None
         else:
+            #extent=[xmin, xmax, ymin, ymax] maps the image to that data
+            #extent (like the 2D imshow); default is pixel coordinates
+            extent = kwargs.pop('extent', None)
+            if extent is not None:
+                x = np.linspace(extent[0], extent[1], arr.shape[1])
+                y = np.linspace(extent[2], extent[3], arr.shape[0])
             if len(args) > 0:
                 level_arg = args[0]
                 if isinstance(level_arg, int):
@@ -3151,8 +3294,10 @@ class Axes(object):
                 graphics.setClipGraphic(boundary)
         if visible:
             self.add_graphic(graphics, zorder=zorder)
-            #The image sets the axes range (like the 2-D map axes' imshow)
-            self.set_draw_extent(graphics.getExtent())
+            #The image sets the axes range (like the 2-D map axes' imshow); on
+            #a 3-D axes the range is the combined extent of all graphics
+            if self._axes.is2D():
+                self.set_draw_extent(graphics.getExtent())
         return graphics
 
     def pcolor(self, *args, **kwargs):
@@ -3216,7 +3361,9 @@ class Axes(object):
         if visible:
             zorder = kwargs.pop('zorder', None)
             self.add_graphic(graphics, zorder=zorder)
-            self.set_draw_extent(graphics.getExtent())
+            #on a 3-D axes the range is the combined extent of all graphics
+            if self._axes.is2D():
+                self.set_draw_extent(graphics.getExtent())
 
         return graphics
 
@@ -3263,11 +3410,41 @@ class Axes(object):
         if visible:
             zorder = kwargs.pop('zorder', None)
             self.add_graphic(graphics, zorder=zorder)
-            self.set_draw_extent(graphics.getExtent())
+            #on a 3-D axes the range is the combined extent of all graphics
+            if self._axes.is2D():
+                self.set_draw_extent(graphics.getExtent())
 
         return graphics
 
-    def text(self, x, y, z, s, zdir=None, **kwargs):
+    def text(self, *args, **kwargs):
+        """
+        Add text to the plot.
+
+        Two forms are supported:
+
+            text(x, y, s, **kwargs) - the 2D text at data coordinates.
+            text(x, y, z, s, zdir=None, **kwargs) - the 3D text.
+
+        :param x: (*float*) X coordinate.
+        :param y: (*float*) Y coordinate.
+        :param s: (*string*) Text string.
+        :param z: (*float*) Z coordinate, 3D text only.
+        :param zdir: Z direction.
+        """
+        if len(args) >= 4 or 'z' in kwargs or (len(args) == 3 and 's' in kwargs):
+            return self._text3d(*args, **kwargs)
+        if len(args) == 3:
+            x, y, s = args
+        elif len(args) == 2 and 's' in kwargs:
+            x, y = args
+            s = kwargs.pop('s')
+        else:
+            raise TypeError('text() requires x, y and s arguments')
+        ctext = plotutil.text(x, y, s, **kwargs)
+        self._axes.addText(ctext)
+        return ctext
+
+    def _text3d(self, x, y, z, s, zdir=None, **kwargs):
         """
         Add text to the plot. kwargs will be passed on to text, except for the zdir 
         keyword, which sets the direction to be used as the z direction.
@@ -4261,7 +4438,6 @@ class Axes(object):
 
         if not xaxistype is None:
             self.set_xaxis_type(xaxistype)
-            self._axes.updateDrawExtent()
 
         clip_on = kwargs.pop('clip_on', None)
         if clip_on is not None:
@@ -4370,7 +4546,6 @@ class Axes(object):
 
         if not xaxistype is None:
             self.set_xaxis_type(xaxistype)
-            self._axes.updateDrawExtent()
 
         antialias = kwargs.pop('antialias', None)
         if antialias is not None:
@@ -4487,6 +4662,10 @@ class Axes(object):
         ls = kwargs.pop('symbolspec', None)
         cmap = plotutil.getcolormap(**kwargs)
         density = kwargs.pop('density', 4)
+        if not kwargs.has_key('headwidth'):
+            kwargs['headwidth'] = 8
+        if not kwargs.has_key('overhang'):
+            kwargs['overhang'] = 0.5
         iscolor = False
         cdata = None
         if len(args) < 4:
@@ -4510,6 +4689,10 @@ class Axes(object):
             cdata = args[0]
             iscolor = True
             args = args[1:]
+        if cdata is None:
+            cdata = kwargs.pop('cdata', None)
+            if cdata is not None:
+                iscolor = True
 
         if x.ndim == 2:
             x = x[0]
@@ -4544,10 +4727,8 @@ class Axes(object):
                 ls = LegendManage.createSingleSymbolLegendScheme(GeometryType.LINESTRING, c, 1)
             ls = plotutil.setlegendscheme_line(ls, **kwargs)
 
-        if not kwargs.has_key('headwidth'):
-            kwargs['headwidth'] = 1
-        if not kwargs.has_key('headlength'):
-            kwargs['headlength'] = 2.5 * kwargs['headwidth']
+        #Arrow head sizes: let plotutil.line2stream use its defaults
+        #(headwidth = line width * 5, headlength = headwidth * 1.5)
         for i in range(ls.getBreakNum()):
             lb = plotutil.line2stream(ls.getLegendBreak(i), **kwargs)
             ls.setLegendBreak(i, lb)
@@ -5663,6 +5844,10 @@ class Axes(object):
         :param y: (*array_like*) Optional. Y coordinate array.
         :param z: (*array_like*) 2-D z value array.
         :param cmap: (*string*) Color map string.
+        :param facecolor: (*color or str*) Face color. Default is ``None`` for an
+            unfilled mesh; use ``'interp'`` for z-interpolated face colors.
+        :param edgecolor: (*color or str*) Edge color. Default is ``'interp'`` for
+            z-interpolated edge colors; use ``None`` or ``'none'`` to hide edges.
 
         :returns: Legend
         """
@@ -5713,20 +5898,21 @@ class Axes(object):
                     kwargs['facecolor'] = facecolor
         else:
             kwargs['facecolor'] = None
-        edgecolor = kwargs.pop('edgecolor', None)
-        edge_interp = None
-        if edgecolor is not None:
+        edge_interp = True
+        if 'edgecolor' in kwargs.keys():
+            edgecolor = kwargs.pop('edgecolor')
             edge_interp = (edgecolor == 'interp')
             if not edge_interp:
-                if edgecolor not in ['flat', 'texturemap', 'none']:
+                if edgecolor is None or edgecolor == 'none':
+                    kwargs['edgecolor'] = None
+                elif edgecolor not in ['flat', 'texturemap']:
                     kwargs['edgecolor'] = edgecolor
         plotutil.setlegendscheme(ls, **kwargs)
         graphics = GraphicFactory.surface(x.asarray(), y.asarray(), z.asarray(), ls)
         graphics.setMesh(True)
         if face_interp:
             graphics.setFaceInterp(face_interp)
-        if edge_interp:
-            graphics.setEdgeInterp(edge_interp)
+        graphics.setEdgeInterp(edge_interp)
         visible = kwargs.pop('visible', True)
         if visible:
             self.add_graphic(graphics)
@@ -6182,10 +6368,10 @@ class Axes(object):
         if not lighting is None:
             graphics.setUsingLight(lighting)
 
-        #Map layers take part in the automatic axes range like the 2-D map
-        #axes: the data plots (contourf/imshow/pcolor) then set their own
-        #extent explicitly (see set_draw_extent in those methods)
-        graphics.setIgnoreExtent(kwargs.pop('ignore_extent', False))
+        #Map layers define the automatic axes range only when they are the
+        #only graphics of the axes: any other (data) layer replaces their
+        #extent, e.g. a quiver over a country map zooms to the wind field.
+        graphics.setIgnoreExtent(kwargs.pop('ignore_extent', True))
 
         if visible:
             if hasattr(self, 'projection'):
@@ -6255,6 +6441,10 @@ class Axes(object):
                 graphic = graphic.getGraphicN(0)
         else:
             raise ValueError('Invalid geoshow arguments')
+
+        #Map layers define the automatic axes range only when they are the
+        #only graphics of the axes (see geoshow of a MILayer)
+        graphic.setIgnoreExtent(kwargs.pop('ignore_extent', True))
 
         if visible:
             if hasattr(self, 'projection'):
@@ -6624,6 +6814,7 @@ class Axes(object):
         ls = kwargs.pop('symbolspec', None)
         cmap = plotutil.getcolormap(**kwargs)
         density = kwargs.pop('density', 4)
+        pipe = kwargs.pop('pipe', False)
         iscolor = False
         cdata = None
         if len(args) < 6:
@@ -6676,10 +6867,26 @@ class Axes(object):
                 ls = LegendManage.createSingleSymbolLegendScheme(GeometryType.LINESTRING, c, 1)
             ls = plotutil.setlegendscheme_line(ls, **kwargs)
 
-        if not kwargs.has_key('headwidth'):
-            kwargs['headwidth'] = 1
-        if not kwargs.has_key('headlength'):
-            kwargs['headlength'] = 2.5 * kwargs['headwidth']
+        if pipe:
+            #The pipe renderer interprets these sizes in world units instead
+            #of screen pixels, so keep its compact arrow heads.
+            if not kwargs.has_key('headwidth'):
+                kwargs['headwidth'] = 1
+            if not kwargs.has_key('headlength'):
+                kwargs['headlength'] = 2.5 * kwargs['headwidth']
+        else:
+            #Screen-space streamlines need the same visible arrow heads as
+            #2-D streamplot.  The old 1 x 2.5 pixel default rendered the
+            #heads too small to see.  line2stream supplies headlength from
+            #headwidth when only the latter is specified.
+            if not kwargs.has_key('headwidth'):
+                kwargs['headwidth'] = 8
+            if not kwargs.has_key('overhang'):
+                kwargs['overhang'] = 0.5
+            #3-D streamlines contain far fewer vertices than 2-D ones; the
+            #2-D spacing can leave many short curves without any arrow.
+            if not kwargs.has_key('interval'):
+                kwargs['interval'] = 5
         for i in range(ls.getBreakNum()):
             lb = plotutil.line2stream(ls.getLegendBreak(i), **kwargs)
             ls.setLegendBreak(i, lb)
@@ -6705,7 +6912,6 @@ class Axes(object):
             graphics.setUsingLight(lighting)
 
         # Pipe
-        pipe = kwargs.pop('pipe', False)
         if pipe:
             radius = kwargs.pop('radius', 0.02)
             steps = kwargs.pop('steps', 48)
@@ -6789,10 +6995,13 @@ class Axes(object):
                 ls = LegendManage.createSingleSymbolLegendScheme(GeometryType.LINESTRING, c, 1)
             ls = plotutil.setlegendscheme_line(ls, **kwargs)
 
+        #Planar 3-D slice streamlines need the same visible screen-space
+        #arrow heads as streamplot3; line2stream derives headlength from
+        #headwidth when no explicit headlength is supplied.
         if not kwargs.has_key('headwidth'):
-            kwargs['headwidth'] = 1
-        if not kwargs.has_key('headlength'):
-            kwargs['headlength'] = 2.5
+            kwargs['headwidth'] = 8
+        if not kwargs.has_key('overhang'):
+            kwargs['overhang'] = 0.5
         for i in range(ls.getBreakNum()):
             lb = plotutil.line2stream(ls.getLegendBreak(i), **kwargs)
             ls.setLegendBreak(i, lb)
@@ -7668,6 +7877,174 @@ class MapAxes(Axes):
         graphic = Graphic(circle, lbreak)
         self.add_graphic(graphic)
         return graphic
+
+    def stationmodel(self, smdata, **kwargs):
+        """
+        Plot station model data on the map.
+
+        :param smdata: (*StationModelData*) Station model data.
+        :param surface: (*boolean*) Is surface data or not. Default is True.
+        :param size: (*float*) Size of the station model symbols. Default is 12.
+        :param transform: (*ProjectionInfo*) Map projection of the data. Default
+            is longitude/latitude.
+        :param zorder: (*int*) Z-order of created layer for display.
+        :param avoidcoll: (*boolean*) Avoid graphic collision or not.
+
+        :returns: (*graphics*) Station model graphics.
+        """
+        transform = kwargs.pop('transform', None)
+        size = kwargs.pop('size', 12)
+        surface = kwargs.pop('surface', True)
+        color = kwargs.pop('color', 'b')
+        color = plotutil.getcolor(color)
+        ls = LegendManage.createSingleSymbolLegendScheme(GeometryType.POINT, color, size)
+        graphics = GraphicFactory.createStationModel(smdata, ls, surface)
+        projection = self._axes.getProjInfo()
+        if projection is not None and not projection.isLonLat():
+            data_proj = transform if transform is not None else migeo.projinfo()
+            graphics.transform = GeoTransform(data_proj, projection)
+        elif transform is not None:
+            graphics.transform = transform
+
+        # Add graphics
+        antialias = kwargs.pop('antialias', None)
+        if antialias is not None:
+            graphics.setAntiAlias(antialias)
+
+        avoidcoll = kwargs.pop('avoidcoll', None)
+        if avoidcoll is not None:
+            graphics.setAvoidCollision(avoidcoll)
+
+        visible = kwargs.pop('visible', True)
+        zorder = kwargs.pop('zorder', None)
+        self.add_graphic(graphics, zorder=zorder)
+        graphics.setVisible(visible)
+
+        return graphics
+
+    def scale_bar(self, x, y, **kwargs):
+        """
+        Set map scale bar.
+
+        :param x: (*float*) The location x of the scale bar (0 - 1).
+        :param y: (*float*) The location y of the scale bar (0 - 1).
+        :param bartype: (*string*) Scale bar type ['scale_line_1' | 'scale_line_2' | 'alternating_bar'].
+        :param width: (*float*) The width of the scale bar with pixel unit.
+        :param height: (*float*) The height of the scale bar with pixel unit.
+        :param color: (*Color*) The color of the scale bar.
+        :param linewidth: (*float*) Line width.
+        :param fontname: (*string*) Label font name. Default is ``Arial`` .
+        :param fontsize: (*int*) Label font size. Default is ``12`` .
+        :param bold: (*boolean*) Is bold font or not. Default is ``False`` .
+        :param bbox: (*dict*) Bounding box properties.
+        """
+        from org.meteoinfo.chart import ChartScaleBar
+        sb = ChartScaleBar(self._axes.getOverlayMapPlot())
+        sb.setX(x)
+        sb.setY(y)
+        bartype = kwargs.pop('bartype', None)
+        if not bartype is None:
+            bartype = ChartScaleBar.ScaleBarType.valueOf(bartype.upper())
+            sb.setScaleBarType(bartype)
+        linewidth = kwargs.pop('linewidth', None)
+        if not linewidth is None:
+            sb.setLineWidth(linewidth)
+        width = kwargs.pop('width', None)
+        if not width is None:
+            sb.setWidth(width)
+        height = kwargs.pop('height', None)
+        if not height is None:
+            sb.setHeight(height)
+        color = kwargs.pop('color', None)
+        if not color is None:
+            color = plotutil.getcolor(color)
+            sb.setForeground(color)
+        fontname = kwargs.pop('fontname', 'Arial')
+        fontsize = kwargs.pop('fontsize', 12)
+        bold = kwargs.pop('bold', False)
+        if bold:
+            font = Font(fontname, Font.BOLD, fontsize)
+        else:
+            font = Font(fontname, Font.PLAIN, fontsize)
+        sb.setFont(font)
+        bbox = kwargs.pop('bbox', None)
+        if not bbox is None:
+            fill = bbox.pop('fill', None)
+            if not fill is None:
+                sb.setFill(fill)
+            facecolor = bbox.pop('facecolor', None)
+            if not facecolor is None:
+                facecolor = plotutil.getcolor(facecolor)
+                sb.setFill(True)
+                sb.setBackground(facecolor)
+            edge = bbox.pop('edge', None)
+            if not edge is None:
+                sb.setDrawNeatline(edge)
+            edgecolor = bbox.pop('edgecolor', None)
+            if not edgecolor is None:
+                edgecolor = plotutil.getcolor(edgecolor)
+                sb.setNeatlineColor(edgecolor)
+                sb.setDrawNeatline(True)
+            linewidth = bbox.pop('linewidth', None)
+            if not linewidth is None:
+                sb.setNeatlineSize(linewidth)
+                sb.setDrawNeatline(True)
+        self._axes.setScaleBar(sb)
+        self.stale = True
+
+    def north_arrow(self, x, y, **kwargs):
+        """
+        Set map north arrow.
+
+        :param x: (*float*) The location x of the north arrow (0 - 1).
+        :param y: (*float*) The location y of the north arrow (0 - 1).
+        :param width: (*float*) The width of the north arrow with pixel unit.
+        :param height: (*float*) The height of the north arrow with pixel unit.
+        :param color: (*Color*) The color of the north arrow.
+        :param linewidth: (*float*) Line width.
+        :param bbox: (*dict*) Bounding box properties.
+        """
+        from org.meteoinfo.chart import ChartNorthArrow
+        cna = ChartNorthArrow(self._axes.getOverlayMapPlot())
+        cna.setX(x)
+        cna.setY(y)
+        linewidth = kwargs.pop('linewidth', None)
+        if not linewidth is None:
+            cna.setLineWidth(linewidth)
+        width = kwargs.pop('width', None)
+        if not width is None:
+            cna.setWidth(width)
+        height = kwargs.pop('height', None)
+        if not height is None:
+            cna.setHeight(height)
+        color = kwargs.pop('color', None)
+        if not color is None:
+            color = plotutil.getcolor(color)
+            cna.setForeground(color)
+        bbox = kwargs.pop('bbox', None)
+        if not bbox is None:
+            fill = bbox.pop('fill', None)
+            if not fill is None:
+                cna.setFill(fill)
+            facecolor = bbox.pop('facecolor', None)
+            if not facecolor is None:
+                facecolor = plotutil.getcolor(facecolor)
+                cna.setFill(True)
+                cna.setBackground(facecolor)
+            edge = bbox.pop('edge', None)
+            if not edge is None:
+                cna.setDrawNeatline(edge)
+            edgecolor = bbox.pop('edgecolor', None)
+            if not edgecolor is None:
+                edgecolor = plotutil.getcolor(edgecolor)
+                cna.setNeatlineColor(edgecolor)
+                cna.setDrawNeatline(True)
+            linewidth = bbox.pop('linewidth', None)
+            if not linewidth is None:
+                cna.setNeatlineSize(linewidth)
+                cna.setDrawNeatline(True)
+        self._axes.setNorthArrow(cna)
+        self.stale = True
 
     def axis(self, limits=None, lonlat=True):
         """

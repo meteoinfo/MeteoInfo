@@ -258,7 +258,10 @@ public class MeshRender extends JOGLGraphicRender {
                     this.lighting.stop(gl);
                 }
                 gl.glLineWidth(pb.getOutlineSize() * this.dpiScale);
-                if (!meshGraphic.isMesh()) {
+                if (!(meshGraphic.isMesh() && meshGraphic.isEdgeInterp())) {
+                    //Use vertex colors for value-colored mesh edges (the default
+                    //for mesh(), or edgecolor='interp'). An explicit edgecolor
+                    //uses the legend break outline color like other polygons.
                     gl.glDisableClientState(GL2.GL_COLOR_ARRAY);
                     float[] rgba = pb.getOutlineColor().getRGBComponents(null);
                     gl.glColor4fv(rgba, 0);

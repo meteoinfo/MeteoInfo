@@ -638,6 +638,73 @@ public class GraphicFactory {
     }
 
     /**
+     * Convert the streamlines returned by createStreamlines3D to pipes.
+     * <p>
+     * 3-D streamlines are stored as regular {@link GraphicCollection} children
+     * with a MultiLineString geometry.  They are not a
+     * {@link LineGraphicCollection}, so the original pipe converter could not
+     * accept them.  Convert each polyline into a PipeShape and collect the
+     * resulting children into a LineGraphicCollection, which the JOGL pipe
+     * renderer expects.  The original legend breaks and scheme (including
+     * per-vertex streamline colours) are preserved.
+     * </p>
+     *
+     * @param lines Line graphics, for example the result of createStreamlines3D
+     * @param radius Pipe radius
+     * @param steps Number of sides of the pipe cross-section
+     * @return Pipe graphics
+     */
+    public static LineGraphicCollection lineString3DToPipe(GraphicCollection lines, float radius,
+                                                         int steps) {
+        LineGraphicCollection pipes = new LineGraphicCollection();
+        for (Graphic graphic : lines.getGraphics()) {
+            Geometry geometry = graphic.getGeometry();
+            if (geometry instanceof MultiLineString) {
+                List<LineString> polylines = ((MultiLineString) geometry).getPolylines();
+                if (polylines.isEmpty()) {
+                    continue;
+                }
+                ColorBreak legend = graphic.getLegendBreak();
+                LineGraphic pipeGraphic;
+                if (graphic instanceof LineGraphic) {
+                    pipeGraphic = (LineGraphic) graphic;
+                } else {
+                    pipeGraphic = new LineGraphic(null, (PolylineBreak) null);
+                    pipeGraphic.setLegendBreak(legend);
+                }
+                pipeGraphic.setGeometry(new PipeShape(polylines.get(0), radius, steps));
+                pipes.add(pipeGraphic);
+                for (int i = 1; i < polylines.size(); i++) {
+                    LineGraphic extra = new LineGraphic(
+                            new PipeShape(polylines.get(i), radius, steps),
+                            (PolylineBreak) null);
+                    extra.setLegendBreak(legend);
+                    pipes.add(extra);
+                }
+            } else if (geometry instanceof LineString) {
+                LineGraphic pipeGraphic;
+                if (graphic instanceof LineGraphic) {
+                    pipeGraphic = (LineGraphic) graphic;
+                } else {
+                    pipeGraphic = new LineGraphic(null, (PolylineBreak) null);
+                    pipeGraphic.setLegendBreak(graphic.getLegendBreak());
+                }
+                if (!(geometry instanceof PipeShape)) {
+                    pipeGraphic.setGeometry(new PipeShape((LineString) geometry, radius, steps));
+                }
+                pipes.add(pipeGraphic);
+            }
+        }
+        //Assign the scheme directly: setLegendScheme would rebuild a
+        //per-vertex ColorBreakCollection and is not needed here.
+        pipes.legendScheme = lines.getLegendScheme();
+        pipes.setSingleLegend(lines.isSingleLegend());
+        pipes.setUsingLight(lines.isUsingLight());
+        pipes.setZDir(lines.getZDir());
+        return pipes;
+    }
+
+    /**
      * Create 3D LineString graphic
      *
      * @param xdata X data array
@@ -1395,7 +1462,10 @@ public class GraphicFactory {
      */
     public static GraphicCollection[] createStems3D(Array xdata, Array ydata, Array zdata, List<ColorBreak> cbs,
             PolylineBreak plb, double bottom, boolean sameStemColor) {
-        GraphicCollection graphics = new GraphicCollection();
+        //Use the point collection so the stem heads are rendered by
+        // PointRender as camera-facing billboards instead of flat markers
+        // fixed in the data XY plane.
+        PointGraphicCollection graphics = new PointGraphicCollection();
         GraphicCollection stemlines = new GraphicCollection();
         Point ps;
         boolean fixZ = false;
@@ -1501,7 +1571,10 @@ public class GraphicFactory {
      */
     public static GraphicCollection[] createStems3D(Array xdata, Array ydata, Array zdata, Array cdata, LegendScheme ls,
             PolylineBreak plb, double bottom, boolean sameStemColor) {
-        GraphicCollection graphics = new GraphicCollection();
+        //Use the point collection so the stem heads are rendered by
+        // PointRender as camera-facing billboards instead of flat markers
+        // fixed in the data XY plane.
+        PointGraphicCollection graphics = new PointGraphicCollection();
         GraphicCollection stemlines = new GraphicCollection();
         Point ps;
         double c;
@@ -7618,7 +7691,7 @@ public class GraphicFactory {
                     List<Coordinate> points = new ArrayList<>();
                     ColorBreakCollection cbs = new ColorBreakCollection();
                     for (Point3D point : line.PointList) {
-                        points.add(new Coordinate(point.X, point.Y, point.Z));
+                        points.add(new Coordinate(point.X, point.Y, point.Z, point.M));
                         cb = ls.findLegendBreak(point.M);
                         cbs.add(cb);
                     }
@@ -7659,7 +7732,7 @@ public class GraphicFactory {
                     List<Coordinate> points = new ArrayList<>();
                     ColorBreakCollection cbs = new ColorBreakCollection();
                     for (Point3D point : line.PointList) {
-                        points.add(new Coordinate(point.X, point.Y, point.Z));
+                        points.add(new Coordinate(point.X, point.Y, point.Z, point.M));
                         cb = ls.findLegendBreak(point.M);
                         cbs.add(cb);
                     }
@@ -7738,7 +7811,7 @@ public class GraphicFactory {
                     List<Coordinate> points = new ArrayList<>();
                     ColorBreakCollection cbs = new ColorBreakCollection();
                     for (Point3D point : line.PointList) {
-                        points.add(new Coordinate(point.X, point.Y, point.Z));
+                        points.add(new Coordinate(point.X, point.Y, point.Z, point.M));
                         cb = ls.findLegendBreak(point.M);
                         cbs.add(cb);
                     }
@@ -7781,7 +7854,7 @@ public class GraphicFactory {
                     List<Coordinate> points = new ArrayList<>();
                     ColorBreakCollection cbs = new ColorBreakCollection();
                     for (Point3D point : line.PointList) {
-                        points.add(new Coordinate(point.X, point.Y, point.Z));
+                        points.add(new Coordinate(point.X, point.Y, point.Z, point.M));
                         cb = ls.findLegendBreak(point.M);
                         cbs.add(cb);
                     }

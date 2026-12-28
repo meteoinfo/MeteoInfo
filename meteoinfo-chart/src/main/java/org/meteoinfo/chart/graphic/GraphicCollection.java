@@ -38,8 +38,8 @@ import java.util.List;
 public class GraphicCollection extends Graphic implements Iterator {
 
     // <editor-fold desc="Variables">
-    protected List<? extends Graphic> graphics = new ArrayList<>();
-    protected Extent extent = new Extent();
+    protected volatile List<? extends Graphic> graphics = new ArrayList<>();
+    protected volatile Extent extent = new Extent();
     //Number of graphics that contribute to the auto extent (not ignored)
     protected int extentGraphicNum = 0;
     protected boolean singleLegend = true;
@@ -497,7 +497,7 @@ public class GraphicCollection extends Graphic implements Iterator {
      * @param graphic Graphic
      * @param first Whether the graphic is the first one of the collection
      */
-    private void extendExtent(Graphic graphic, boolean first) {
+    protected void extendExtent(Graphic graphic, boolean first) {
         if (graphic.isIgnoreExtent()) {
             if (this.extentGraphicNum == 0) {
                 this.extent = first ? graphic.getExtent()

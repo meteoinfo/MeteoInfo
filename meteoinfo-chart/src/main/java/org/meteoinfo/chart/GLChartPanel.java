@@ -78,6 +78,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
     private boolean dragMode = false;
     private JPopupMenu popupMenu;
     private MouseMode mouseMode;
+    private boolean mouseModeAuto = true;
     private List<int[]> selectedPoints;
     private int xShift = 0;
     private int yShift = 0;
@@ -310,6 +311,19 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
      */
     @Override
     public void setMouseMode(MouseMode value) {
+        this.mouseModeAuto = false;
+        this.applyMouseMode(value);
+    }
+
+    /**
+     * Reset the tool to the chart-dependent default.  Used when a new JOGL axes
+     * is created; the actual 2-D/3-D choice is made once graphics are present.
+     */
+    public void resetMouseMode() {
+        this.mouseModeAuto = true;
+    }
+
+    private void applyMouseMode(MouseMode value) {
         this.mouseMode = value;
         Image image;
         Toolkit toolkit = Toolkit.getDefaultToolkit();
@@ -340,6 +354,35 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                 break;
         }
         this.setCursor(customCursor);
+    }
+
+    /**
+     * Choose Pan for a default 2-D chart and Rotate for a 3-D chart.  This is
+     * deliberately deferred until graphics exist: the unified JOGL Axes is
+     * used for both kinds and cannot be classified when it is first created.
+     * Once the user explicitly selects a tool, mouseModeAuto is false and the
+     * manual choice is kept.
+     */
+    private void updateDefaultMouseMode() {
+        if (!this.mouseModeAuto || this.chart == null) {
+            return;
+        }
+        List<Axes> plots = this.chart.getGLPlots();
+        boolean hasGraphics = false;
+        boolean all2D = true;
+        for (Axes plot : plots) {
+            if (plot.getGraphics() != null
+                    && plot.getGraphics().getNumGraphics() > 0) {
+                hasGraphics = true;
+                if (!plot.is2D()) {
+                    all2D = false;
+                }
+            }
+        }
+        if (hasGraphics) {
+            this.applyMouseMode(all2D ? MouseMode.PAN : MouseMode.ROTATE);
+            this.mouseModeAuto = true;
+        }
     }
 
     /**
@@ -462,6 +505,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
      */
     @Override
     public void paintComponent(Graphics g) {
+        this.updateDefaultMouseMode();
         // GLJPanel may composite transparent point markers over the previous
         // AWT window contents.  Erase the component before JOGL paints the
         // new frame so old points cannot show through new transparent points.
@@ -551,6 +595,20 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
         }
     }
 
+    /**
+     * Complete one GL frame synchronously on the EDT.  Calling display() and
+     * then repaint() renders the complete 280k-point scatter frame twice;
+     * paintImmediately goes through paintComponent() once, which renders the
+     * GL canvas and then draws the Java2D overlay.
+     */
+    private void paintNow() {
+        if (this.isShowing()) {
+            this.paintImmediately(0, 0, this.getWidth(), this.getHeight());
+        } else {
+            this.repaintNew();
+        }
+    }
+
     private void repaintOld() {
         if (this.doubleBuffer) {
             this.repaint();
@@ -599,7 +657,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
             Runnable refresh = new Runnable() {
                 @Override
                 public void run() {
-                    repaintNew();
+                    paintNow();
                 }
             };
             if (SwingUtilities.isEventDispatchThread()) {

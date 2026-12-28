@@ -107,6 +107,8 @@ public class Axes extends Plot {
     protected final GLUT glut = new GLUT();
     protected int startList = 2;
     protected GraphicCollection graphics;
+    /** Most recently added graphic, independent of its drawing (z) order. */
+    protected Graphic lastAddedGraphic;
     protected Extent graphicExtent;
     protected Extent drawExtent;
     protected Extent axesExtent;
@@ -2416,6 +2418,7 @@ public class Axes extends Plot {
     public void addGraphic(Graphic graphic) {
         graphic.doTransform();
         this.graphics.add(graphic);
+        this.lastAddedGraphic = graphic;
         if (this.graphics.is2D()) {
             this.auto2D = true;
         }
@@ -2441,6 +2444,7 @@ public class Axes extends Plot {
     public void addGraphic(int index, Graphic graphic) {
         graphic.doTransform();
         this.graphics.add(index, graphic);
+        this.lastAddedGraphic = graphic;
         if (this.graphics.is2D()) {
             this.auto2D = true;
         }
@@ -5296,6 +5300,8 @@ public class Axes extends Plot {
      * @return Height in device pixels
      */
     private float sharedTitleTopSpace = -1.0f;
+    /** Uniform title shrink for subplot siblings, in device pixels. */
+    private float sharedTitleShrink = -1.0f;
 
     /**
      * Set the title top space shared by the axes with the same position
@@ -5315,6 +5321,26 @@ public class Axes extends Plot {
      */
     public float getSharedTitleTopSpace() {
         return this.sharedTitleTopSpace;
+    }
+
+    /**
+     * Set the title-driven top shrink shared by all subplots in the figure.
+     * Using one amount for every subplot keeps their plot heights identical
+     * when only some of them have a title.
+     *
+     * @param value Shrink in device pixels, negative for automatic
+     */
+    public void setSharedTitleShrink(float value) {
+        this.sharedTitleShrink = value;
+    }
+
+    /**
+     * Get the shared subplot title shrink.
+     *
+     * @return Shrink in device pixels, negative when not set
+     */
+    public float getSharedTitleShrink() {
+        return this.sharedTitleShrink;
     }
 
     public float getTitleTopSpace(Graphics2D g) {
@@ -10251,10 +10277,15 @@ public class Axes extends Plot {
                     * (1.0 - legend.getY()) - h);
         } else if (pos == LegendPosition.UPPER_RIGHT) {
             px = (float) (parea.getX() + parea.getWidth()) - w - 8.0f * dpi;
+        } else if (pos == LegendPosition.UPPER_CENTER) {
+            px = (float) (parea.getX() + (parea.getWidth() - w) / 2.0);
         } else if (pos == LegendPosition.LOWER_LEFT) {
             py = (float) (parea.getY() + parea.getHeight()) - h - 8.0f * dpi;
         } else if (pos == LegendPosition.LOWER_RIGHT) {
             px = (float) (parea.getX() + parea.getWidth()) - w - 8.0f * dpi;
+            py = (float) (parea.getY() + parea.getHeight()) - h - 8.0f * dpi;
+        } else if (pos == LegendPosition.LOWER_CENTER) {
+            px = (float) (parea.getX() + (parea.getWidth() - w) / 2.0);
             py = (float) (parea.getY() + parea.getHeight()) - h - 8.0f * dpi;
         } else if (pos == LegendPosition.CENTER || pos == LegendPosition.CENTER_LEFT
                 || pos == LegendPosition.CENTER_RIGHT) {
@@ -11140,12 +11171,21 @@ public class Axes extends Plot {
      */
     public LegendScheme getLegendScheme() {
         LegendScheme ls = null;
-        int n = this.graphics.getNumGraphics();
-        for (int i = n - 1; i >= 0; i--) {
-            Graphic g = this.graphics.getGraphicN(i);
-            if (g instanceof GraphicCollection) {
-                ls = ((GraphicCollection)g).getLegendScheme();
-                break;
+        //The default mappable is the graphic that was added last, not the one
+        //that happens to be drawn last: a low zorder image is inserted below
+        //geographic layers but must still supply colorbar()'s default legend.
+        if (this.lastAddedGraphic instanceof GraphicCollection
+                && this.graphics.contains(this.lastAddedGraphic)) {
+            ls = ((GraphicCollection) this.lastAddedGraphic).getLegendScheme();
+        }
+        if (ls == null) {
+            int n = this.graphics.getNumGraphics();
+            for (int i = n - 1; i >= 0; i--) {
+                Graphic g = this.graphics.getGraphicN(i);
+                if (g instanceof GraphicCollection) {
+                    ls = ((GraphicCollection)g).getLegendScheme();
+                    break;
+                }
             }
         }
 

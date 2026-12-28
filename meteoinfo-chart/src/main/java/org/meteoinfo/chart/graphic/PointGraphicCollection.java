@@ -1,6 +1,7 @@
 package org.meteoinfo.chart.graphic;
 
 import org.meteoinfo.geometry.Coordinate;
+import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.legend.ColorBreak;
 import org.meteoinfo.geometry.legend.LegendScheme;
 import org.meteoinfo.geometry.legend.LegendType;
@@ -187,6 +188,10 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
     }
 
     protected void updateShape() {
+        if (updateCoordinatesInPlace()) {
+            this.setUpdated(true);
+            return;
+        }
         if (this.legendScheme != null) {
             if (this.hasColorData()) {
                 updateGraphics(this.legendScheme);
@@ -201,30 +206,114 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
         this.setUpdated(true);
     }
 
+    /**
+     * An animation commonly changes only x/y coordinates while keeping the
+     * same point count and styles.  In that case update the existing Point
+     * geometries in place instead of allocating and republishing a complete
+     * new point list twice per frame.  Any structural change (different
+     * count, NaN filtering, missing styles) falls back to the atomic rebuild.
+     *
+     * @return true when all existing coordinates were updated in place
+     */
+    private boolean updateCoordinatesInPlace() {
+        int n = (int) this.xData.getSize();
+        if (this.yData.getSize() < n) {
+            n = (int) this.yData.getSize();
+        }
+        if (this.zData != null && this.zData.getSize() < n) {
+            n = (int) this.zData.getSize();
+        }
+        if (n == 0 || this.graphics.size() != n) {
+            return false;
+        }
+        List<? extends Graphic> snapshot = this.graphics;
+        IndexIterator xIter = this.xData.getIndexIterator();
+        IndexIterator yIter = this.yData.getIndexIterator();
+        IndexIterator zIter = this.zData == null ? null : this.zData.getIndexIterator();
+        double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        boolean hasExtent = false;
+        try {
+            for (int i = 0; i < n; i++) {
+                double x = xIter.getDoubleNext();
+                double y = yIter.getDoubleNext();
+                if (Double.isNaN(x) || Double.isNaN(y)) {
+                    return false;
+                }
+                Graphic graphic = snapshot.get(i);
+                if (!(graphic.getGeometry() instanceof Point)) {
+                    return false;
+                }
+                if (graphic.isIgnoreExtent()) {
+                    return false;
+                }
+                Point point = (Point) graphic.getGeometry();
+                Coordinate coordinate = point.getCoordinate();
+                if (coordinate == null) {
+                    return false;
+                }
+                coordinate.x = x;
+                coordinate.y = y;
+                if (zIter != null) {
+                    coordinate.z = zIter.getDoubleNext();
+                }
+                //Update the existing Point extent without allocating a new
+                //Extent object for every point on every animation frame.
+                Extent pointExtent = point.getExtent();
+                pointExtent.minX = x;
+                pointExtent.maxX = x;
+                pointExtent.minY = y;
+                pointExtent.maxY = y;
+                pointExtent.minZ = coordinate.z;
+                pointExtent.maxZ = coordinate.z;
+                if (!hasExtent) {
+                    minX = maxX = x;
+                    minY = maxY = y;
+                    minZ = maxZ = coordinate.z;
+                    hasExtent = true;
+                } else {
+                    minX = Math.min(minX, x);
+                    maxX = Math.max(maxX, x);
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                    minZ = Math.min(minZ, coordinate.z);
+                    maxZ = Math.max(maxZ, coordinate.z);
+                }
+                graphic.transform = this.transform;
+            }
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        //All coordinates are valid: publish the already computed extent.
+        this.extent = new Extent(minX, maxX, minY, maxY, minZ, maxZ);
+        this.extentGraphicNum = n;
+        return true;
+    }
+
     protected void updateGraphics() {
         updateGraphics((PointBreak) this.legendBreak);
     }
 
     protected void updateGraphics(PointBreak pointBreak) {
         this.legendBreak = pointBreak;
-        this.graphics = new ArrayList<>();
-        List<Coordinate> points = new ArrayList<>();
+        List<Graphic> newGraphics = new ArrayList<>();
         IndexIterator xIter = this.xData.getIndexIterator();
         IndexIterator yIter = this.yData.getIndexIterator();
         double x, y, z;
         if (zData == null) {
-            while (xIter.hasNext()) {
+            while (xIter.hasNext() && yIter.hasNext()) {
                 x = xIter.getDoubleNext();
                 y = yIter.getDoubleNext();
                 if (Double.isNaN(x) || Double.isNaN(y)) {
                     continue;
                 }
                 Point shape = new Point(new Coordinate(x, y));
-                this.add(new PointGraphic(shape, pointBreak));
+                newGraphics.add(new PointGraphic(shape, pointBreak));
             }
         } else {
             IndexIterator zIter = this.zData.getIndexIterator();
-            while (xIter.hasNext()) {
+            while (xIter.hasNext() && yIter.hasNext() && zIter.hasNext()) {
                 x = xIter.getDoubleNext();
                 y = yIter.getDoubleNext();
                 z = zIter.getDoubleNext();
@@ -232,33 +321,33 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
                     continue;
                 }
                 Point shape = new Point(new Coordinate(x, y, z));
-                this.add(new PointGraphic(shape, pointBreak));
+                newGraphics.add(new PointGraphic(shape, pointBreak));
             }
         }
+        this.publishGraphics(newGraphics);
     }
 
     protected void updateGraphics(List<ColorBreak> cbs) {
-        this.graphics = new ArrayList<>();
-        List<Coordinate> points = new ArrayList<>();
+        List<Graphic> newGraphics = new ArrayList<>();
         IndexIterator xIter = this.xData.getIndexIterator();
         IndexIterator yIter = this.yData.getIndexIterator();
         double x, y, z;
         if (cbs.size() == this.xData.getSize()) {
             int i = 0;
             if (zData == null) {
-                while (xIter.hasNext()) {
+                while (xIter.hasNext() && yIter.hasNext()) {
                     x = xIter.getDoubleNext();
                     y = yIter.getDoubleNext();
                     if (Double.isNaN(x) || Double.isNaN(y)) {
                         continue;
                     }
                     Point shape = new Point(new Coordinate(x, y));
-                    this.add(new PointGraphic(shape, (PointBreak) cbs.get(i)));
+                    newGraphics.add(new PointGraphic(shape, (PointBreak) cbs.get(i)));
                     i += 1;
                 }
             } else {
                 IndexIterator zIter = this.zData.getIndexIterator();
-                while (xIter.hasNext()) {
+                while (xIter.hasNext() && yIter.hasNext() && zIter.hasNext()) {
                     x = xIter.getDoubleNext();
                     y = yIter.getDoubleNext();
                     z = zIter.getDoubleNext();
@@ -266,7 +355,7 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
                         continue;
                     }
                     Point shape = new Point(new Coordinate(x, y, z));
-                    this.add(new PointGraphic(shape, (PointBreak) cbs.get(i)));
+                    newGraphics.add(new PointGraphic(shape, (PointBreak) cbs.get(i)));
                     i += 1;
                 }
             }
@@ -276,13 +365,14 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
             ls.setShapeType(GeometryType.POINT);
             this.singleLegend = false;
             this.legendScheme = ls;
+            this.publishGraphics(newGraphics);
         } else {
             updateGraphics((PointBreak) cbs.get(0));
         }
     }
 
     protected void updateGraphics(LegendScheme ls) {
-        this.graphics = new ArrayList<Graphic>();
+        List<Graphic> newGraphics = new ArrayList<>();
         Point ps;
         double c;
         ColorBreak cb;
@@ -292,43 +382,43 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
         if (ls.getLegendType() == LegendType.UNIQUE_VALUE && this.xData.getSize() == ls.getBreakNum()) {
             int i = 0;
             if (zData == null) {
-                while (xIter.hasNext()) {
+                while (xIter.hasNext() && yIter.hasNext() && cIter.hasNext()) {
                     ps = new Point();
                     ps.setCoordinate(new Coordinate(xIter.getDoubleNext(), yIter.getDoubleNext()));
                     c = cIter.getDoubleNext();
                     ps.setValue(c);
                     cb = ls.getLegendBreak(i);
-                    this.add(new PointGraphic(ps, (PointBreak) cb));
+                    newGraphics.add(new PointGraphic(ps, (PointBreak) cb));
                     i += 1;
                 }
             } else {
                 IndexIterator zIter = this.zData.getIndexIterator();
-                while (xIter.hasNext()) {
+                while (xIter.hasNext() && yIter.hasNext() && zIter.hasNext() && cIter.hasNext()) {
                     ps = new Point();
                     ps.setCoordinate(new Coordinate(xIter.getDoubleNext(), yIter.getDoubleNext(),
                             zIter.getDoubleNext()));
                     c = cIter.getDoubleNext();
                     ps.setValue(c);
                     cb = ls.getLegendBreak(i);
-                    this.add(new PointGraphic(ps, (PointBreak) cb));
+                    newGraphics.add(new PointGraphic(ps, (PointBreak) cb));
                     i += 1;
                 }
             }
         } else {
             if (zData == null) {
-                while (xIter.hasNext()) {
+                while (xIter.hasNext() && yIter.hasNext() && cIter.hasNext()) {
                     ps = new Point();
                     ps.setCoordinate(new Coordinate(xIter.getDoubleNext(), yIter.getDoubleNext()));
                     c = cIter.getDoubleNext();
                     ps.setValue(c);
                     cb = ls.findLegendBreak(c);
                     if (cb != null) {
-                        this.add(new PointGraphic(ps, (PointBreak) cb));
+                        newGraphics.add(new PointGraphic(ps, (PointBreak) cb));
                     }
                 }
             } else {
                 IndexIterator zIter = this.zData.getIndexIterator();
-                while (xIter.hasNext()) {
+                while (xIter.hasNext() && yIter.hasNext() && zIter.hasNext() && cIter.hasNext()) {
                     ps = new Point();
                     ps.setCoordinate(new Coordinate(xIter.getDoubleNext(), yIter.getDoubleNext(),
                             zIter.getDoubleNext()));
@@ -336,13 +426,35 @@ public class PointGraphicCollection extends GraphicCollection implements PuntalG
                     ps.setValue(c);
                     cb = ls.findLegendBreak(c);
                     if (cb != null) {
-                        this.add(new PointGraphic(ps, (PointBreak) cb));
+                        newGraphics.add(new PointGraphic(ps, (PointBreak) cb));
                     }
                 }
             }
         }
         this.singleLegend = false;
         this.legendScheme = ls;
+        this.publishGraphics(newGraphics);
+    }
+
+    /**
+     * Publish a fully built point list in one operation.  An animation updates
+     * the collection on the script thread while Swing may repaint the previous
+     * frame on the EDT; publishing a complete immutable snapshot prevents the
+     * renderer from iterating a list that is still being populated.
+     */
+    private void publishGraphics(List<Graphic> newGraphics) {
+        for (Graphic graphic : newGraphics) {
+            graphic.transform = this.transform;
+        }
+        this.extent = new Extent();
+        this.extentGraphicNum = 0;
+        for (int i = 0; i < newGraphics.size(); i++) {
+            this.extendExtent(newGraphics.get(i), i == 0);
+        }
+        //Volatile publication of the fully populated list; readers keep the
+        //old snapshot until this assignment and then see the complete new one.
+        this.graphics = newGraphics;
+        this.setUpdated(true);
     }
 
     /**

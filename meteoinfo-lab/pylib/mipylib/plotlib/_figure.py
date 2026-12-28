@@ -44,7 +44,9 @@ class Figure(JFigure, _FigureBase):
             self._height = figsize[1]
         self._dpi = dpi
         self._panel = None
-        self._mouse_mode = MouseMode.ROTATE
+        #Let a visible panel choose Pan/Rotate after graphics are present.
+        #A unified JOGL Axes may be either 2-D or 3-D until its data is added.
+        self._mouse_mode = None
 
         facecolor = plotutil.getcolor(facecolor)
         if kwargs.has_key('bgcolor'):
@@ -613,7 +615,15 @@ class Figure(JFigure, _FigureBase):
         self.getChart().addPlot(ax._axes)
         self.getChart().setCurrentPlot(self.getChart().getPlots().size())
         if not GraphicsEnvironment.getLocalGraphicsEnvironment().isHeadless():
-            if isinstance(ax, (Axes, Axes3D)):
+            if isinstance(ax, Axes):
+                #JOGL Axes covers both 2-D and 3-D.  Reset the panel to the
+                #automatic default; the first paint with graphics chooses Pan
+                #for 2-D or Rotate for 3-D.
+                self._mouse_mode = None
+                panel = self._get_panel()
+                if panel is not None:
+                    panel.resetMouseMode()
+            elif isinstance(ax, Axes3D):
                 self.set_mousemode("rotate")
             else:
                 self.set_mousemode("pan")

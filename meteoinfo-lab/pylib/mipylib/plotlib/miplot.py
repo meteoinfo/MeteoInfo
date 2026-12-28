@@ -668,6 +668,8 @@ def figure(opengl=True, facecolor='w', figsize=None, newfig=True, **kwargs):
         g_figure = Figure(figsize, facecolor=facecolor, **kwargs)
     else:
         g_figure = Figure2D(figsize, facecolor=facecolor, **kwargs)
+    #Remember whether the size was left to the figure window (figsize=None).
+    g_figure._auto_figsize = figsize is None
 
     g_figure.interactive = migl.interactive
     if not batchmode:
@@ -737,8 +739,24 @@ def show(newfig=True):
                 #`newfig=False` redraws in the same window instead of opening
                 #another one. Without this the new figure is never displayed
                 #and draw() keeps painting the previous one.
+                current = figureDock.getCurrentFigure()
                 if isinstance(g_figure, Figure):
-                    panel = GLChartPanel(g_figure, g_figure.width, g_figure.height)
+                    if getattr(g_figure, '_auto_figsize', False):
+                        #No explicit figsize: adopt the current window area.
+                        #GLChartPanel(chart) has no fixed chartSize, so the
+                        #figure keeps following the window when it is resized.
+                        windowWidth = current.getWidth()
+                        windowHeight = current.getHeight()
+                        parent = current.getParent()
+                        if parent is not None:
+                            windowWidth = max(windowWidth, parent.getWidth())
+                            windowHeight = max(windowHeight, parent.getHeight())
+                        g_figure._width = windowWidth
+                        g_figure._height = windowHeight
+                        panel = GLChartPanel(g_figure)
+                        panel.setSize(windowWidth, windowHeight)
+                    else:
+                        panel = GLChartPanel(g_figure, g_figure.width, g_figure.height)
                 else:
                     panel = g_figure
                 figureDock.setCurrentFigure(panel)
@@ -1395,7 +1413,7 @@ def title(label, loc='center', **kwargs):
     return r
 
 
-@_copy_docstring_and_deprecators(Figure2D.set_title)
+@_copy_docstring_and_deprecators(Figure.set_title)
 def suptitle(label, **kwargs):
     r = g_figure.set_title(label, **kwargs)
     # Reserve a top band for the figure title so the axes titles below it do
@@ -1411,22 +1429,34 @@ def suptitle(label, **kwargs):
     # Compress the whole subplot grid below the reserved band
     scale = 1. - reserve
     for ax in g_figure.axes:
-        op = ax.outerposition
-        if op is None:
-            continue
-        ax.outerposition = [op[0], op[1] * scale, op[2], op[3] * scale]
+        if ax._axes.isOuterPosActive():
+            op = ax.outerposition
+            if op is None:
+                continue
+            ax.outerposition = [op[0], op[1] * scale, op[2], op[3] * scale]
+        else:
+            #Subplots with an explicit wspace/hspace keep fixed, per-column
+            #positions.  Updating their (unused) outer boxes would make every
+            #panel active again at the same full-figure outer position and
+            #stack them on top of each other.  Shrink their own fixed boxes.
+            pos = ax.position
+            if pos is None:
+                continue
+            #Reduce only the height so the bottom margin (for the x label in
+            #the last row) stays unchanged; the freed band is taken at the top.
+            ax.position = [pos[0], pos[1], pos[2], pos[3] * scale]
     draw_if_interactive()
     return r
 
 
-@_copy_docstring_and_deprecators(Figure2D.set_xlabel)
+@_copy_docstring_and_deprecators(Figure.set_xlabel)
 def supxlabel(label, **kwargs):
     r = g_figure.set_xlabel(label, **kwargs)
     draw_if_interactive()
     return r
 
 
-@_copy_docstring_and_deprecators(Figure2D.set_ylabel)
+@_copy_docstring_and_deprecators(Figure.set_ylabel)
 def supylabel(label, **kwargs):
     r = g_figure.set_ylabel(label, **kwargs)
     draw_if_interactive()

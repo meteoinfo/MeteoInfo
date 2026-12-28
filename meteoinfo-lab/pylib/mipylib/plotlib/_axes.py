@@ -936,6 +936,7 @@ class Axes(object):
         self._axes.setSameShrink(True)
         ax2 = Axes()
         ax2._axes.setSameShrink(True)
+        ax2._axes.isSubPlot = self._axes.isSubPlot
         ax2._axes.setPosition(self.position)
         ax2._axes.setOuterPosition(self._axes.getOuterPosition())
         ax2._axes.setOuterPosActive(self._axes.isOuterPosActive())
@@ -966,6 +967,7 @@ class Axes(object):
         self._axes.setSameShrink(True)
         ax2 = Axes()
         ax2._axes.setSameShrink(True)
+        ax2._axes.isSubPlot = self._axes.isSubPlot
         ax2._axes.setPosition(self.position)
         ax2._axes.setOuterPosition(self._axes.getOuterPosition())
         ax2._axes.setOuterPosActive(self._axes.isOuterPosActive())
@@ -1612,6 +1614,12 @@ class Axes(object):
         #On a 3-D axes, ax.plot(x, y, z, ...) is the familiar Matplotlib
         #spelling of a 3-D line.  The two-dimensional multi-series parser
         #below would otherwise consume z as the x data of a second series.
+        if kwargs.has_key('lw'):
+            lw = kwargs.pop('lw')
+            #Matplotlib shorthand used by many scripts: lw is linewidth.
+            #An explicit linewidth wins if both spellings are supplied.
+            if not kwargs.has_key('linewidth'):
+                kwargs['linewidth'] = lw
         if len(args) == 3 and not isinstance(args[2], basestring):
             return self.plot3(args[0], args[1], args[2], **kwargs)
         if len(args) == 4 and not isinstance(args[2], basestring) \
@@ -3069,9 +3077,7 @@ class Axes(object):
         
         smooth = kwargs.pop('smooth', True)
         zdir = kwargs.pop('zdir', 'z')
-        order = kwargs.pop('order', None)
-        if order is None:
-            order = kwargs.pop('zorder', None)
+        zorder = kwargs.pop('zorder', None)
         #Map projection transform of the data: transform=ProjectionInfo or
         #GeoTransform (projected to the map axes projection at draw time)
         transform = kwargs.pop('transform', None)
@@ -3099,7 +3105,7 @@ class Axes(object):
 
         visible = kwargs.pop('visible', True)
         if visible:
-            self.add_graphic(igraphic, zorder=order)
+            self.add_graphic(igraphic, zorder=zorder)
             #The contours set the axes range (like the 2-D map axes); on a
             #3-D axes the range is the combined extent of all graphics
             if self._axes.is2D():
@@ -3284,6 +3290,11 @@ class Axes(object):
                 
         visible = kwargs.pop('visible', True)
         zorder = kwargs.pop('zorder', None)
+        if zorder is None and isinstance(self, MapAxes):
+            #On map axes the image is a background data layer, like contourf.
+            #Insert it below existing geographic layers (geoshow) by default
+            #so country boundaries stay visible; an explicit zorder still wins.
+            zorder = 0
         if transform is not None:
             graphics.setTransform(transform)
         #Clip the image to the projection domain (e.g. the conic fan), as the

@@ -338,9 +338,12 @@ public class AxesRenderer implements GLEventListener {
             tg.dispose();
         }
         if (titleSpace > 0) {
-            //titleSpace is shared by the axes with the same position (set by
-            //FigureRenderer): all of them keep the same inner area
-            double dy = titleSpace - dataArea.getY();
+            //Twin overlays use the same titleSpace and position.  Subplot
+            //siblings also share the shrink amount so a title on one panel
+            //does not make its plot box shorter than the others.
+            float sharedShrink = this.plot.getSharedTitleShrink();
+            double dy = sharedShrink >= 0
+                    ? sharedShrink : titleSpace - dataArea.getY();
             if (dy > 0 && dy < dataArea.getHeight() * 0.8) {
                 dataArea = new Rectangle2D.Double(dataArea.getX(), dataArea.getY() + dy,
                         dataArea.getWidth(), dataArea.getHeight() - dy);

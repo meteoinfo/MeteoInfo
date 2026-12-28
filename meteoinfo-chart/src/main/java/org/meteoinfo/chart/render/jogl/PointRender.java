@@ -51,6 +51,8 @@ public class PointRender extends JOGLGraphicRender {
 
     /** Number of floats per marker vertex: x, y, z, r, g, b, a. */
     private static final int MARKER_STRIDE = 7;
+    /** At or below this device-pixel size a filled circle is drawn as a GL point. */
+    private static final float MAX_SIMPLE_POINT_SIZE = 4.0f;
 
     private static final Map<PointStyle, MarkerShape> MARKER_SHAPES = createMarkerShapes();
 
@@ -75,6 +77,12 @@ public class PointRender extends JOGLGraphicRender {
     private float[] markerLineVertex;
     private int markerFillVertexCount;
     private int markerLineVertexCount;
+    /** Small filled circles use GL_POINTS instead of expanded triangles. */
+    private boolean usingSimplePoints;
+    private float[] simplePointVertex;
+    private int simplePointVertexCount;
+    private float simplePointPixelSize;
+    private FloatBuffer simplePointBuffer;
     private List<LineGroup> markerLineGroups = new ArrayList<>();
     private final float[] lastModelViewMatrix = new float[16];
     private final float[] lastProjectionMatrix = new float[16];
@@ -181,8 +189,11 @@ public class PointRender extends JOGLGraphicRender {
         Vector3f vp;
         float size = -1;
         Sphere sphere = null;
-        for (int i = 0; i < ((Graphic) this.graphics).getNumGraphics(); i++) {
-            Graphic graphic = ((Graphic) this.graphics).getGraphicN(i);
+        //Bind one immutable point snapshot for this whole rebuild.  Data
+        //animation publishes a new list on another thread.
+        Graphic snapshot = (Graphic) this.graphics;
+        for (int i = 0; i < snapshot.getNumGraphics(); i++) {
+            Graphic graphic = snapshot.getGraphicN(i);
             Point shape = (Point) graphic.getGeometry();
             Coordinate p = (Coordinate) shape.getCoordinate();
             PointBreak pb = (PointBreak) graphic.getLegendBreak();
@@ -247,8 +258,9 @@ public class PointRender extends JOGLGraphicRender {
         Vector3f vp;
         float size = -1;
         Sphere sphere = null;
-        for (int i = 0; i < ((Graphic) this.graphics).getNumGraphics(); i++) {
-            Graphic graphic = ((Graphic) this.graphics).getGraphicN(i);
+        Graphic snapshot = (Graphic) this.graphics;
+        for (int i = 0; i < snapshot.getNumGraphics(); i++) {
+            Graphic graphic = snapshot.getGraphicN(i);
             Point shape = (Point) graphic.getGeometry();
             Coordinate p = (Coordinate) shape.getCoordinate();
             PointBreak pb = (PointBreak) graphic.getLegendBreak();
@@ -405,15 +417,29 @@ public class PointRender extends JOGLGraphicRender {
         }
 
         if (markerDirty || isCameraChanged()) {
-            buildMarkerVertex();
-            uploadMarkerVertex();
+            this.usingSimplePoints = buildSimplePointVertex();
+            if (this.usingSimplePoints) {
+                if (this.simplePointVertexCount > 0) {
+                    this.ensureMarkerBuffers();
+                    uploadSimplePointVertex();
+                }
+                this.hasSpecialMarkers = false;
+            } else {
+                buildMarkerVertex();
+                uploadMarkerVertex();
+            }
             System.arraycopy(mvmatrix, 0, lastModelViewMatrix, 0, 16);
             System.arraycopy(projmatrix, 0, lastProjectionMatrix, 0, 16);
             System.arraycopy(viewport, 0, lastViewport, 0, 4);
             markerDirty = false;
         }
 
-        if (markerFillVertexCount == 0 && markerLineVertexCount == 0 && !this.hasSpecialMarkers) {
+        if (this.usingSimplePoints && this.simplePointVertexCount == 0) {
+            return;
+        }
+        if (!this.usingSimplePoints
+                && markerFillVertexCount == 0 && markerLineVertexCount == 0
+                && !this.hasSpecialMarkers) {
             return;
         }
 
@@ -449,20 +475,28 @@ public class PointRender extends JOGLGraphicRender {
         gl.glEnableClientState(GL2.GL_VERTEX_ARRAY);
         gl.glEnableClientState(GL2.GL_COLOR_ARRAY);
 
-        if (markerFillVertexCount > 0) {
+        if (this.usingSimplePoints) {
+            gl.glPointSize(this.simplePointPixelSize);
             gl.glBindBuffer(GL.GL_ARRAY_BUFFER, markerVbo.get(0));
             gl.glVertexPointer(3, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 0);
             gl.glColorPointer(4, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 3 * Float.BYTES);
-            gl.glDrawArrays(GL.GL_TRIANGLES, 0, markerFillVertexCount);
-        }
+            gl.glDrawArrays(GL.GL_POINTS, 0, this.simplePointVertexCount);
+        } else {
+            if (markerFillVertexCount > 0) {
+                gl.glBindBuffer(GL.GL_ARRAY_BUFFER, markerVbo.get(0));
+                gl.glVertexPointer(3, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 0);
+                gl.glColorPointer(4, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 3 * Float.BYTES);
+                gl.glDrawArrays(GL.GL_TRIANGLES, 0, markerFillVertexCount);
+            }
 
-        if (markerLineVertexCount > 0) {
-            gl.glBindBuffer(GL.GL_ARRAY_BUFFER, markerVbo.get(1));
-            gl.glVertexPointer(3, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 0);
-            gl.glColorPointer(4, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 3 * Float.BYTES);
-            for (LineGroup group : markerLineGroups) {
-                gl.glLineWidth(group.width);
-                gl.glDrawArrays(GL.GL_LINES, group.start, group.count);
+            if (markerLineVertexCount > 0) {
+                gl.glBindBuffer(GL.GL_ARRAY_BUFFER, markerVbo.get(1));
+                gl.glVertexPointer(3, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 0);
+                gl.glColorPointer(4, GL.GL_FLOAT, MARKER_STRIDE * Float.BYTES, 3 * Float.BYTES);
+                for (LineGroup group : markerLineGroups) {
+                    gl.glLineWidth(group.width);
+                    gl.glDrawArrays(GL.GL_LINES, group.start, group.count);
+                }
             }
         }
 
@@ -506,6 +540,135 @@ public class PointRender extends JOGLGraphicRender {
     }
 
     /**
+     * Build a one-vertex-per-point snapshot for tiny filled circles.  Expanding
+     * a 1-pixel circle into a 32-segment triangulated marker produces many
+     * millions of vertices for large scatter animations; GL_POINTS produces the
+     * same visible dot at a fraction of the CPU, memory and bandwidth cost.
+     *
+     * @return true when all points were eligible and the point snapshot was built
+     */
+    private boolean buildSimplePointVertex() {
+        Graphic snapshot = (Graphic) this.graphics;
+        int n = snapshot.getNumGraphics();
+        if (n == 0) {
+            return false;
+        }
+        Extent cullExtent = this.clipExtent;
+        if (cullExtent == null && this.transform != null) {
+            cullExtent = this.transform.getExtent();
+        }
+        int maxFloats = n * MARKER_STRIDE;
+        float[] pointData = this.simplePointVertex;
+        if (pointData == null || pointData.length < maxFloats) {
+            pointData = new float[maxFloats];
+        }
+        int count = 0;
+        Vector4f clip = new Vector4f();
+        Vector3f ndc = new Vector3f();
+        java.awt.Color lastColor = null;
+        float[] rgba = null;
+        float pointPixelSize = -1.0f;
+        for (int i = 0; i < n; i++) {
+            Graphic graphic = snapshot.getGraphicN(i);
+            if (!(graphic.getGeometry() instanceof Point)
+                    || !(graphic.getLegendBreak() instanceof PointBreak)) {
+                return false;
+            }
+            PointBreak pb = (PointBreak) graphic.getLegendBreak();
+            if (pb.getMarkerType() != MarkerType.SIMPLE
+                    || pb.getStyle() != PointStyle.CIRCLE
+                    || !pb.isDrawFill() || pb.isDrawOutline() || pb.getColor() == null) {
+                return false;
+            }
+            float markerSize = pb.getSize() * this.dpiScale;
+            if (!(markerSize > 0.0f) || Float.isNaN(markerSize)
+                    || Float.isInfinite(markerSize)) {
+                continue;
+            }
+            if (markerSize > MAX_SIMPLE_POINT_SIZE) {
+                return false;
+            }
+            if (pointPixelSize < 0.0f) {
+                pointPixelSize = markerSize;
+            } else if (Math.abs(pointPixelSize - markerSize) > 1.0e-4f) {
+                //GL point size is per draw call; mixed sizes use the generic path.
+                return false;
+            }
+            Point shape = (Point) graphic.getGeometry();
+            Coordinate coordinate = shape.getCoordinate();
+            if (coordinate == null || Double.isNaN(coordinate.x)
+                    || Double.isNaN(coordinate.y)) {
+                continue;
+            }
+            double xValue = coordinate.x;
+            double yValue = coordinate.y;
+            double zValue = Double.isNaN(coordinate.z) ? 0.0 : coordinate.z;
+            if (cullExtent != null && (xValue < cullExtent.minX || xValue > cullExtent.maxX
+                    || yValue < cullExtent.minY || yValue > cullExtent.maxY
+                    || zValue < cullExtent.minZ || zValue > cullExtent.maxZ)) {
+                continue;
+            }
+            if (this.transform == null) {
+                ndc.set((float) xValue, (float) yValue, (float) zValue);
+            } else {
+                ndc.set(this.transform.transform_x((float) xValue),
+                        this.transform.transform_y((float) yValue),
+                        this.transform.transform_z((float) zValue));
+            }
+            clip.set(ndc.x, ndc.y, ndc.z, 1.0f);
+            this.modelViewMatrixR.transform(clip);
+            this.projectionMatrix.transform(clip);
+            if (!(clip.w > 1.0e-6f)) {
+                continue;
+            }
+            float ndcX = clip.x / clip.w;
+            float ndcY = clip.y / clip.w;
+            float ndcZ = clip.z / clip.w;
+            if (Float.isNaN(ndcX) || Float.isNaN(ndcY) || Float.isNaN(ndcZ)
+                    || ndcZ < -1.0f || ndcZ > 1.0f) {
+                continue;
+            }
+            java.awt.Color color = pb.getColor();
+            if (lastColor == null || !lastColor.equals(color)) {
+                lastColor = color;
+                rgba = color.getRGBComponents(null);
+            }
+            pointData[count++] = ndcX;
+            pointData[count++] = ndcY;
+            pointData[count++] = ndcZ;
+            pointData[count++] = rgba[0];
+            pointData[count++] = rgba[1];
+            pointData[count++] = rgba[2];
+            pointData[count++] = rgba[3];
+        }
+        this.simplePointVertex = pointData;
+        this.simplePointVertexCount = count / MARKER_STRIDE;
+        this.simplePointPixelSize = pointPixelSize > 0.0f
+                ? Math.max(1.0f, pointPixelSize) : 1.0f;
+        this.pointNum = n;
+        return true;
+    }
+
+    /**
+     * Upload the compact point snapshot, reusing one direct buffer per
+     * PointRender instead of allocating native memory for every frame.
+     */
+    private void uploadSimplePointVertex() {
+        int length = this.simplePointVertexCount * MARKER_STRIDE;
+        if (this.simplePointBuffer == null
+                || this.simplePointBuffer.capacity() < length) {
+            this.simplePointBuffer = GLBuffers.newDirectFloatBuffer(length);
+        }
+        this.simplePointBuffer.clear();
+        this.simplePointBuffer.put(this.simplePointVertex, 0, length);
+        this.simplePointBuffer.flip();
+        gl.glBindBuffer(GL.GL_ARRAY_BUFFER, markerVbo.get(0));
+        gl.glBufferData(GL.GL_ARRAY_BUFFER,
+                (long) length * Float.BYTES, this.simplePointBuffer, GL.GL_DYNAMIC_DRAW);
+        gl.glBindBuffer(GL.GL_ARRAY_BUFFER, 0);
+    }
+
+    /**
      * Generate the normalized device coordinate marker geometry for all points.
      */
     private void buildMarkerVertex() {
@@ -514,8 +677,11 @@ public class PointRender extends JOGLGraphicRender {
         List<LineGroup> lineGroups = new ArrayList<>();
 
         List<Graphic> gs = new ArrayList<>();
-        for (int i = 0; i < ((Graphic) this.graphics).getNumGraphics(); i++) {
-            gs.add(((Graphic) this.graphics).getGraphicN(i));
+        //Bind one immutable point snapshot for this whole rebuild.  Data
+        //animation publishes a new list on another thread.
+        Graphic snapshot = (Graphic) this.graphics;
+        for (int i = 0; i < snapshot.getNumGraphics(); i++) {
+            gs.add(snapshot.getGraphicN(i));
         }
         this.pointNum = gs.size();
         this.hasSpecialMarkers = false;
@@ -695,12 +861,16 @@ public class PointRender extends JOGLGraphicRender {
      * Upload the generated marker vertices to the GPU.
      */
     private void uploadMarkerVertex() {
+        this.ensureMarkerBuffers();
+        uploadMarkerBuffer(markerVbo.get(0), this.markerFillVertex);
+        uploadMarkerBuffer(markerVbo.get(1), this.markerLineVertex);
+    }
+
+    private void ensureMarkerBuffers() {
         if (this.markerVbo == null) {
             this.markerVbo = GLBuffers.newDirectIntBuffer(2);
             gl.glGenBuffers(2, markerVbo);
         }
-        uploadMarkerBuffer(markerVbo.get(0), this.markerFillVertex);
-        uploadMarkerBuffer(markerVbo.get(1), this.markerLineVertex);
     }
 
     private void uploadMarkerBuffer(int bufferName, float[] vertices) {
@@ -742,8 +912,9 @@ public class PointRender extends JOGLGraphicRender {
         gl.glTexEnvi(GL2.GL_TEXTURE_ENV, GL2.GL_TEXTURE_ENV_MODE, GL2.GL_MODULATE);
         gl.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
-        for (int i = 0; i < ((Graphic) this.graphics).getNumGraphics(); i++) {
-            Graphic graphic = ((Graphic) this.graphics).getGraphicN(i);
+        Graphic snapshot = (Graphic) this.graphics;
+        for (int i = 0; i < snapshot.getNumGraphics(); i++) {
+            Graphic graphic = snapshot.getGraphicN(i);
             if (!(graphic.getGeometry() instanceof Point)
                     || !(graphic.getLegendBreak() instanceof PointBreak)) {
                 continue;
@@ -1208,6 +1379,15 @@ public class PointRender extends JOGLGraphicRender {
 
         private float[] data = new float[64];
         private int size;
+
+        private FloatBuilder() {
+        }
+
+        private FloatBuilder(int capacity) {
+            if (capacity > data.length) {
+                data = new float[capacity];
+            }
+        }
 
         private FloatBuilder add(float value) {
             if (size == data.length) {

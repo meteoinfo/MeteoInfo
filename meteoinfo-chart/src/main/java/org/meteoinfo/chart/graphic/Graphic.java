@@ -54,7 +54,7 @@ package org.meteoinfo.chart.graphic;
       * them only when the transform changes, so a graphic whose data is edited
       * in place (an animation) has to report the change here.
       */
-     protected boolean updated = true;
+     protected volatile boolean updated = true;
      // </editor-fold>
      // <editor-fold desc="Constructor">
 

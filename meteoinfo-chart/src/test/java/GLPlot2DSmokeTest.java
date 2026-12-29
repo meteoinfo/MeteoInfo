@@ -85,22 +85,22 @@ public class GLPlot2DSmokeTest {
         drawable.addGLEventListener(new com.jogamp.opengl.GLEventListener() {
             @Override
             public void init(com.jogamp.opengl.GLAutoDrawable d) {
-                plot.init(d);
+                plot.getRenderer().init(d);
             }
 
             @Override
             public void dispose(com.jogamp.opengl.GLAutoDrawable d) {
-                plot.dispose(d);
+                plot.getRenderer().dispose(d);
             }
 
             @Override
             public void display(com.jogamp.opengl.GLAutoDrawable d) {
-                plot.display(d);
+                plot.getRenderer().display(d);
             }
 
             @Override
             public void reshape(com.jogamp.opengl.GLAutoDrawable d, int x, int y, int w, int h) {
-                plot.reshape(d, x, y, w, h);
+                plot.getRenderer().reshape(d, x, y, w, h);
             }
         });
         drawable.display();
@@ -129,7 +129,7 @@ public class GLPlot2DSmokeTest {
         plot.setAngleX(-30);
         plot.setAngleY(35);
         check(!plot.is2D(), "rotation should switch to 3-D");
-        plot.reshape(drawable, 0, 0, 500, 350);
+        plot.getRenderer().reshape(drawable, 0, 0, 500, 350);
         drawable.display();
         save(drawable, new File(dir, "glplot-3d.png"));
 

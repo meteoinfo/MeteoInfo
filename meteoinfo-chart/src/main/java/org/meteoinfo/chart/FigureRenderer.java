@@ -7,6 +7,7 @@ import com.jogamp.opengl.glu.GLU;
 import com.jogamp.opengl.util.awt.AWTGLReadBufferUtil;
 import com.jogamp.opengl.util.gl2.GLUT;
 import org.meteoinfo.chart.jogl.Axes;
+import org.meteoinfo.chart.jogl.AxesRenderer;
 import org.meteoinfo.chart.jogl.Program;
 
 import java.util.List;
@@ -26,7 +27,7 @@ public class FigureRenderer implements GLEventListener {
     private GL2 gl;
     private GLU glu;
     private final GLUT glut = new GLUT();
-    private Axes.TessCallback tessCallback;
+    private AxesRenderer.TessCallback tessCallback;
     private int width;
     private int height;
 
@@ -67,7 +68,7 @@ public class FigureRenderer implements GLEventListener {
         gl.glHint(GL2.GL_PERSPECTIVE_CORRECTION_HINT, GL2.GL_NICEST);
 
         // JOGL specific tessellation callback.
-        this.tessCallback = new Axes.TessCallback(gl, glu);
+        this.tessCallback = new AxesRenderer.TessCallback(gl, glu);
     }
 
     @Override
@@ -135,17 +136,17 @@ public class FigureRenderer implements GLEventListener {
         //default dpiScale is 1, and computing colorbar margins at 1 then
         //drawing with (for example) 2.25 makes the axes overflow the window.
         for (Axes glPlot : glPlots) {
-            glPlot.reshape(drawable, 0, 0, this.width, this.height);
+            glPlot.getRenderer().reshape(drawable, 0, 0, this.width, this.height);
         }
         this.updateSharedTitleTopSpace(glPlots);
         this.updateSharedTightInsets(glPlots);
         this.updateSharedTitleShrink(glPlots);
         for (Axes glPlot : glPlots) {
-            glPlot.reshape(drawable, 0, 0, this.width, this.height);
+            glPlot.getRenderer().reshape(drawable, 0, 0, this.width, this.height);
             // The chart has already cleared the shared color buffer.  Clearing
             // it again for a second overlapping axes would erase the first one.
             glPlot.setClearBuffer(false);
-            glPlot.display(drawable);
+            glPlot.getRenderer().display(drawable);
         }
 
         this.drawFigureTitle();
@@ -218,7 +219,7 @@ public class FigureRenderer implements GLEventListener {
                     0, 0, Math.max(1, this.width), Math.max(1, this.height));
             for (int i = 0; i < n; i++) {
                 Axes p = plots.get(i);
-                spaces[i] = p.getTitleTopSpace(g);
+                spaces[i] = p.getRenderer().getTitleTopSpace(g);
                 titled[i] = p.getTitle() != null || p.getLeftTitle() != null
                         || p.getRightTitle() != null;
                 if (p.isSubPlot) {
@@ -278,7 +279,7 @@ public class FigureRenderer implements GLEventListener {
                     continue;
                 }
                 java.awt.geom.Rectangle2D outer = p.getOuterPositionArea(area);
-                Margin m = p.getTightInset(g, outer);
+                Margin m = p.getRenderer().getTightInset(g, outer);
                 Margin old = group.get(keys[i]);
                 if (old == null) {
                     group.put(keys[i], new Margin(m.getLeft(), m.getRight(),

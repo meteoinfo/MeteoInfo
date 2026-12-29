@@ -53,7 +53,8 @@ __all__ = [
     'streamplotm', 'streamslice', 'stretch_to_fill', 'subplot', 'subplots', 'suptitle', 'supxlabel', 'supylabel', 'surf',
     'surfc', 'taylor_diagram', 'text', 'text3', 'title', 'trisurf', 'twinx', 'twiny', 'view', 'violinplot',
     'volumeplot', 'weatherspec', 'xaxis', 'xlabel', 'xlim', 'xinverted', 'xreverse', 'xscale', 'xticks', 'yaxis', 'ylabel',
-    'ylim', 'yinverted', 'yreverse', 'yscale', 'yticks', 'zaxis', 'zlabel', 'zlim', 'zticks', 'interactive', 'set_interactive'
+    'ylim', 'yinverted', 'yreverse', 'yscale', 'yticks', 'zaxis', 'zlabel', 'zlim', 'zticks', 'interactive', 'set_interactive',
+    'render_mode'
 ]
 
 
@@ -1224,6 +1225,31 @@ def box(ax=None, on=None):
             axis.setVisible(not axis.isVisible())
         else:
             axis.setVisible(on)
+    draw_if_interactive()
+
+
+def render_mode(mode=None):
+    """
+    Set or get the Axes rendering mode.
+
+    JOGL is the default renderer.  ``java2d`` uses the Java2D renderer
+    hierarchy for 2-D axes (and is also used automatically for vector export);
+    figures containing 3-D/Earth axes keep using JOGL for interactive display.
+
+    :param mode: (*string*) ``jogl`` or ``java2d``.  None returns the current
+        mode without changing it.
+    """
+    if g_figure is None:
+        figure()
+    if mode is None:
+        return 'java2d' if g_figure.isJava2D() else 'jogl'
+    m = str(mode).lower()
+    if m in ('java2d', '2d', 'vector'):
+        g_figure.useJava2DRenderer()
+    elif m in ('jogl', 'gl', 'opengl'):
+        g_figure.useJOGLRenderer()
+    else:
+        raise ValueError("Unsupported render mode: " + str(mode))
     draw_if_interactive()
 
 

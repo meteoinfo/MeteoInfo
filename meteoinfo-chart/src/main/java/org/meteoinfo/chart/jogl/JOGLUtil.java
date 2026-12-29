@@ -9,6 +9,7 @@ import com.jogamp.opengl.*;
 import org.joml.Vector3f;
 import org.meteoinfo.chart.Figure;
 import org.meteoinfo.chart.GLChartPanel;
+import org.meteoinfo.chart.io.FigureExporter;
 import org.meteoinfo.chart.graphic.*;
 import org.meteoinfo.geometry.colors.OpacityTransferFunction;
 import org.meteoinfo.geometry.Extent;
@@ -499,7 +500,11 @@ public class JOGLUtil {
      * @param height Image height
      * @throws InterruptedException
      */
-    public static void saveImage(Figure plot3DGL, String fn, int width, int height) throws InterruptedException {
+    public static void saveImage(Figure plot3DGL, String fn, int width, int height) throws InterruptedException, IOException {
+        if (isVectorFormat(fn)) {
+            FigureExporter.export(plot3DGL, fn, width, height);
+            return;
+        }
         BufferedImage image = paintViewImage(plot3DGL, width, height);
         if (image != null) {
             //String extension = fn.substring(fn.lastIndexOf('.') + 1);
@@ -523,11 +528,22 @@ public class JOGLUtil {
      * @throws InterruptedException
      */
     public static void saveImage(Figure plot3DGL, String fn, int width, int height, int dpi) throws InterruptedException, IOException {
+        if (isVectorFormat(fn)) {
+            //Vector output is resolution independent; ignore the raster DPI.
+            FigureExporter.export(plot3DGL, fn, width, height);
+            return;
+        }
         BufferedImage image = paintViewImage(plot3DGL, width, height, dpi);
 
         if (image != null) {
             ImageUtil.imageSave(image, fn, dpi);
         }
+    }
+
+    private static boolean isVectorFormat(String fileName) {
+        String name = fileName.toLowerCase(java.util.Locale.ROOT);
+        return name.endsWith(".eps") || name.endsWith(".ps")
+                || name.endsWith(".pdf") || name.endsWith(".emf");
     }
 
     /**

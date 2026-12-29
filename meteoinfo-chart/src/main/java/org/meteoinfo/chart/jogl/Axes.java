@@ -183,6 +183,7 @@ public class Axes extends Plot {
     protected static final float TWO_D_EXIT_ANGLE = 4.0f;
 
     private AxesRenderer renderer;
+    private AxesJava2DRenderer java2DRenderer;
     protected int width;
     protected int height;
     /** Height of the GL drawable in pixels; used to convert AWT to GL y coordinates. */
@@ -2235,6 +2236,40 @@ public class Axes extends Plot {
      */
     protected AxesRenderer createRenderer() {
         return new AxesRenderer(this);
+    }
+
+    /**
+     * Get the Java2D renderer, used for true vector output and for the
+     * optional Java2D screen mode.  JOGL remains the default renderer.
+     *
+     * @return Java2D renderer
+     */
+    public synchronized AxesJava2DRenderer getJava2DRenderer() {
+        if (this.java2DRenderer == null) {
+            this.java2DRenderer = this.createJava2DRenderer();
+        }
+        return this.java2DRenderer;
+    }
+
+    /**
+     * Create the Java2D renderer for this plot.  Subclasses override this to
+     * install a specialized renderer, mirroring {@link #createRenderer()}.
+     *
+     * @return Java2D renderer
+     */
+    protected AxesJava2DRenderer createJava2DRenderer() {
+        return new AxesJava2DRenderer(this);
+    }
+
+    /**
+     * Use a 1:1 device scale for Java2D layout and rendering.  The JOGL
+     * rendering path may have set a HiDPI surface scale; Java2D layouts are
+     * measured in the logical pixel space of the target graphics.
+     */
+    public void resetDpiScaleForJava2D() {
+        this.surfaceScale = 1.0f;
+        this.manualDpiScale = 1.0f;
+        this.dpiScale = 1.0f;
     }
 
 

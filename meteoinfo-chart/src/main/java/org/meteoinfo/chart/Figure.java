@@ -2,6 +2,9 @@ package org.meteoinfo.chart;
 
 import org.meteoinfo.chart.jogl.Axes;
 import org.meteoinfo.chart.geo.MapPlot;
+import org.meteoinfo.chart.graphic.Graphic;
+import org.meteoinfo.chart.graphic.GraphicCollection;
+import org.meteoinfo.chart.graphic.WebMapImage;
 import org.meteoinfo.chart.plot.AbstractPlot2D;
 import org.meteoinfo.chart.plot.Plot;
 import org.meteoinfo.common.PointF;
@@ -33,6 +36,8 @@ public class Figure {
     protected boolean sampleBuffers = true;
     private boolean antialias;
     private boolean symbolAntialias;
+    /** Whether Axes plots are drawn with the Java2D renderer instead of JOGL. */
+    private boolean java2D;
     private org.meteoinfo.chart.GLChartPanel parent;
     protected boolean doScreenShot;
     protected BufferedImage screenImage;
@@ -393,6 +398,72 @@ public class Figure {
     }
 
     /**
+     * Select the Java2D renderer for {@link Axes} plots.  JOGL remains the
+     * default; Java2D is used for true vector export and for an optional
+     * lightweight on-screen backend.
+     */
+    public void useJava2DRenderer() {
+        this.java2D = true;
+    }
+
+    /**
+     * Restore the default JOGL renderer for {@link Axes} plots.
+     */
+    public void useJOGLRenderer() {
+        this.java2D = false;
+    }
+
+    /**
+     * Whether {@link Axes} plots use the Java2D renderer.
+     *
+     * @return True when Java2D rendering is selected
+     */
+    public boolean isJava2D() {
+        return this.java2D;
+    }
+
+    /**
+     * Whether every axes in this figure can be rendered by Java2D without a
+     * JOGL snapshot (all axes are 2-D or there are no 3-D-capable axes).
+     *
+     * @return True when Java2D can render the whole figure
+     */
+    public boolean isJava2DCapable() {
+        for (Plot plot : this.plots) {
+            if (plot instanceof Axes) {
+                Axes axes = (Axes) plot;
+                if (!axes.is2D()) {
+                    return false;
+                }
+                //Web map tiles are asynchronously loaded raster layers that
+                //the legacy Java2D plot cannot render; keep those figures on
+                //the JOGL path (and embed a raster snapshot on export).
+                if (containsWebMap(axes.getGraphics())) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean containsWebMap(Graphic graphic) {
+        if (graphic == null) {
+            return false;
+        }
+        if (graphic instanceof WebMapImage) {
+            return true;
+        }
+        if (graphic instanceof GraphicCollection) {
+            for (Graphic child : ((GraphicCollection) graphic).getGraphics()) {
+                if (containsWebMap(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Get symbol antialias
      * @return Boolean
      */
@@ -495,6 +566,23 @@ public class Figure {
      * @param area Drawing area
      */
     public void draw(Graphics2D g, Rectangle2D area) {
+        //3-D/Earth axes have no full Java2D renderer; keep the JOGL path for
+        //the whole figure when such an axes is present.
+        this.draw(g, area, this.java2D && this.isJava2DCapable());
+    }
+
+    /**
+     * Draw the figure with the Java2D renderers for all 2-D axes, regardless
+     * of the interactive renderer selection.  Used by vector export.
+     *
+     * @param g Graphics2D
+     * @param area Drawing area
+     */
+    public void drawJava2D(Graphics2D g, Rectangle2D area) {
+        this.draw(g, area, true);
+    }
+
+    private void draw(Graphics2D g, Rectangle2D area, boolean java2D) {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB);
         if (antialias) {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -520,7 +608,7 @@ public class Figure {
         g.translate(area.getX(), area.getY());
 
         //Draw background
-        if (this.background != null && !containsGLPlot()) {
+        if (this.background != null && (!containsGLPlot() || java2D)) {
             g.setColor(background);
             g.fill(new Rectangle2D.Double(0, 0, area.getWidth(), area.getHeight()));
         }
@@ -531,7 +619,7 @@ public class Figure {
         //Draw title (GL plots draw the figure title in the GL renderer, so
         // skip it here to avoid drawing it twice)
         float y = 5;
-        if (title != null && !this.containsGLPlot()) {
+        if (title != null && (!this.containsGLPlot() || java2D)) {
             float x = (float) area.getWidth() / 2;
             y += title.getDimension(g).height;
             title.draw(g, x, y);
@@ -566,12 +654,24 @@ public class Figure {
             //position area from the logical AWT area while the tight inset is
             //still DPI scaled, which shrinks the plot and leaves a large gap
             //to the colorbar on HiDPI screens.
-            boolean glLayout = this.containsGLPlot();
-            Margin shrink = glLayout ? null : this.getPlotsShrink(g, plotArea);
+            boolean glLayout = this.containsGLPlot() && !java2D;
+            if (java2D && this.containsGLPlot()) {
+                //Measure the axes with Java2D, using the same shared title and
+                //tight-inset rules as the GL layout pass.
+                for (Plot plot : plots) {
+                    plot.setAntiAlias(this.antialias);
+                    plot.setSymbolAntiAlias(this.symbolAntialias);
+                }
+                FigureRenderer.layoutJava2D(this.getGLPlots(),
+                        (int) Math.round(area.getWidth()), (int) Math.round(area.getHeight()));
+            }
+            Margin shrink = glLayout ? null
+                    : this.getPlotsShrink(g, plotArea, java2D);
             for (Plot plot : plots) {
                 plot.setAntiAlias(this.antialias);
                 plot.setSymbolAntiAlias(this.symbolAntialias);
-                if (!glLayout && plot.isOuterPosActive()){
+                if (!glLayout && plot.isOuterPosActive()
+                        && !(java2D && plot instanceof Axes)) {
                     if (plot.isSubPlot || plot.isSameShrink()) {
                         plot.setPlotShrink(shrink);
                     } else {
@@ -586,6 +686,9 @@ public class Figure {
                     if (!glLayout) {
                         Rectangle2D graphArea = plot.getPositionArea();
                         plot.setGraphArea(graphArea);
+                        if (java2D) {
+                            ((Axes) plot).getJava2DRenderer().draw(g, area);
+                        }
                     } else {
                         //The GL frame is rendered by JOGL: draw only the 2-D map
                         //annotations (scale bar / north arrow) over it
@@ -720,8 +823,17 @@ public class Figure {
     }
 
     private Margin getPlotsShrink(Graphics2D g, Rectangle2D area) {
+        return this.getPlotsShrink(g, area, false);
+    }
+
+    private Margin getPlotsShrink(Graphics2D g, Rectangle2D area, boolean skipAxes) {
         Margin pshrink = null, shrink;
         for (Plot plot : this.plots) {
+            if (skipAxes && plot instanceof Axes) {
+                //Java2D axes are laid out by FigureRenderer.layoutJava2D; the
+                //legacy path would overwrite their shared tight inset.
+                continue;
+            }
             Rectangle2D outerArea = plot.getOuterPositionArea(area);
             plot.setOuterPositionArea(outerArea);
             if (plot.isOuterPosActive() && plot.isOuterPositionSet()) {

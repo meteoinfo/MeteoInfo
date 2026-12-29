@@ -19,6 +19,7 @@ import org.freehep.graphics2d.VectorGraphics;
 import org.freehep.graphicsio.emf.EMFGraphics2D;
 import org.freehep.graphicsio.ps.PSGraphics2D;
 import org.meteoinfo.chart.geo.MapPlot;
+import org.meteoinfo.chart.io.FigureExporter;
 import org.meteoinfo.chart.jogl.*;
 import org.meteoinfo.chart.plot.*;
 import org.meteoinfo.chart.plot3d.Projector;
@@ -499,6 +500,18 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
     }
 
     /**
+     * Whether this panel should paint its axes with the Java2D renderers.
+     * JOGL remains the fallback for 3-D/Earth axes, whose GPU rendering has
+     * no full Java2D implementation.
+     *
+     * @return True when the whole figure can be painted by Java2D
+     */
+    private boolean isJava2DPaint() {
+        return this.chart != null && this.chart.isJava2D()
+                && this.chart.isJava2DCapable();
+    }
+
+    /**
      * Paint component
      *
      * @param g Graphics
@@ -506,6 +519,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
     @Override
     public void paintComponent(Graphics g) {
         this.updateDefaultMouseMode();
+        boolean java2D = this.isJava2DPaint();
         // GLJPanel may composite transparent point markers over the previous
         // AWT window contents.  Erase the component before JOGL paints the
         // new frame so old points cannot show through new transparent points.
@@ -514,7 +528,9 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
             g.setColor(bg);
             g.fillRect(0, 0, this.getWidth(), this.getHeight());
         }
-        super.paintComponent(g);
+        if (!java2D) {
+            super.paintComponent(g);
+        }
 
         if (this.getWidth() < 5 || this.getHeight() < 5) {
             return;
@@ -523,7 +539,9 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
         //this.setBackground(Color.white);
         Graphics2D g2 = (Graphics2D) g;
 
-        if (this.chart != null && this.chart.containsGLPlot()) {
+        if (java2D) {
+            this.paintGraphics(g2);
+        } else if (this.chart != null && this.chart.containsGLPlot()) {
             // Axes renders its own frame through JOGL.  Redraw the Java2D
             // overlay here instead of blitting the previous mapBitmap, which
             // would leave stale titles/labels over the new frame.
@@ -578,7 +596,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
      * New paint
      */
     public void repaintNew() {
-        if (this.chart != null && this.chart.containsGLPlot()) {
+        if (this.chart != null && this.chart.containsGLPlot() && !this.isJava2DPaint()) {
             // GLJPanel needs a fresh GL frame and a fresh AWT composition.
             // Redrawing once can leave the previous transparent point layer in
             // the composited window until the next repaint.
@@ -647,7 +665,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
             return;
         }
 
-        if (this.chart != null && this.chart.containsGLPlot()) {
+        if (this.chart != null && this.chart.containsGLPlot() && !this.isJava2DPaint()) {
             //An OpenGL chart is rendered by the GL canvas, not by the Java2D
             //mapBitmap: use the same refresh as an interactive redraw. When
             //called from a script thread wait for the EDT so the frame is
@@ -832,10 +850,17 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                         //matches the rectangle also with HiDPI scaling,
                         //inverted axes or an in-plane rotation.
                         Axes glPlot = (Axes) plot;
-                        java.awt.geom.Point2D dp1 = glPlot.getRenderer().screenToData(
-                                mouseDownPoint.x, mouseDownPoint.y);
-                        java.awt.geom.Point2D dp2 = glPlot.getRenderer().screenToData(
-                                mouseLastPos.x, mouseLastPos.y);
+                        boolean java2D = this.isJava2DPaint();
+                        java.awt.geom.Point2D dp1 = java2D
+                                ? glPlot.getJava2DRenderer().screenToData(
+                                        mouseDownPoint.x, mouseDownPoint.y)
+                                : glPlot.getRenderer().screenToData(
+                                        mouseDownPoint.x, mouseDownPoint.y);
+                        java.awt.geom.Point2D dp2 = java2D
+                                ? glPlot.getJava2DRenderer().screenToData(
+                                        mouseLastPos.x, mouseLastPos.y)
+                                : glPlot.getRenderer().screenToData(
+                                        mouseLastPos.x, mouseLastPos.y);
                         if (dp1 != null && dp2 != null) {
                             Extent ext = glPlot.getDrawExtent();
                             double loX = Math.min(ext.minX, ext.maxX);
@@ -1528,6 +1553,17 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
      * @throws InterruptedException
      */
     public void saveImage(String aFile, int width, int height, Integer sleep) throws FileNotFoundException, PrintException, IOException, InterruptedException {
+        String lowerName = aFile == null ? "" : aFile.toLowerCase(java.util.Locale.ROOT);
+        if (lowerName.endsWith(".eps") || lowerName.endsWith(".ps")
+                || lowerName.endsWith(".pdf") || lowerName.endsWith(".emf")) {
+            //Vector formats go through Java2D so that 2-D graphics remain
+            //vector data; figures with 3-D/Earth axes embed a JOGL snapshot.
+            FigureExporter.export(this.chart, aFile, width, height);
+            if (sleep != null) {
+                Thread.sleep(sleep * 1000L);
+            }
+            return;
+        }
         if (aFile.endsWith(".ps")) {
             DocFlavor flavor = DocFlavor.SERVICE_FORMATTED.PRINTABLE;
             String mimeType = "application/postscript";
@@ -1615,7 +1651,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
             ImageFormats imageFormat = ImageUtil.getImageFormat(aFile);
             int imageType = imageFormat == ImageFormats.JPEG ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB;
             BufferedImage image;
-            if (this.chart.containsGLPlot()) {
+            if (this.chart.containsGLPlot() && !this.isJava2DPaint()) {
                 image = JOGLUtil.paintViewImage(this.chart, width, height);
             } else {
                 image = new BufferedImage(width, height, imageType);
@@ -1695,7 +1731,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
     public boolean saveImage_Jpeg(String file, int width, int height, int dpi) {
         double scaleFactor = dpi / 72.0;
         BufferedImage bufferedImage;
-        if (this.chart.containsGLPlot()) {
+        if (this.chart.containsGLPlot() && !this.isJava2DPaint()) {
             bufferedImage = JOGLUtil.paintViewImage(this.chart, width, height, dpi);
         } else {
             bufferedImage = new BufferedImage((int)(width * scaleFactor), (int)(height * scaleFactor), BufferedImage.TYPE_INT_RGB);
@@ -1784,6 +1820,15 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
      * @throws InterruptedException
      */
     public void saveImage(String fileName, int dpi, int width, int height, Integer sleep) throws IOException, InterruptedException {
+        String lowerName = fileName == null ? "" : fileName.toLowerCase(java.util.Locale.ROOT);
+        if (lowerName.endsWith(".eps") || lowerName.endsWith(".ps")
+                || lowerName.endsWith(".pdf") || lowerName.endsWith(".emf")) {
+            FigureExporter.export(this.chart, fileName, width, height);
+            if (sleep != null) {
+                Thread.sleep(sleep * 1000L);
+            }
+            return;
+        }
         File output = new File(fileName);
         output.delete();
 
@@ -1791,7 +1836,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
         double scaleFactor = dpi / 72.0;
         int imageType = imageFormat == ImageFormats.JPEG ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB;
         BufferedImage image;
-        if (this.chart.containsGLPlot()) {
+        if (this.chart.containsGLPlot() && !this.isJava2DPaint()) {
             image = JOGLUtil.paintViewImage(this.chart, width, height, dpi);
         } else {
             image = new BufferedImage((int) (width * scaleFactor), (int) (height * scaleFactor), imageType);
@@ -1875,7 +1920,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
      */
     public BufferedImage paintViewImage(int width, int height) {
         BufferedImage image;
-        if (this.chart.containsGLPlot()) {
+        if (this.chart.containsGLPlot() && !this.isJava2DPaint()) {
             image = JOGLUtil.paintViewImage(this.chart, width, height);
         } else {
             image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
@@ -1915,7 +1960,7 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
     public BufferedImage paintViewImage(int width, int height, int dpi) {
         double scaleFactor = dpi / 72.0;
         BufferedImage image;
-        if (this.chart.containsGLPlot()) {
+        if (this.chart.containsGLPlot() && !this.isJava2DPaint()) {
             image = JOGLUtil.paintViewImage(this.chart, width, height, dpi);
         } else {
             image = new BufferedImage((int)(width * scaleFactor), (int)(height * scaleFactor), BufferedImage.TYPE_INT_ARGB);

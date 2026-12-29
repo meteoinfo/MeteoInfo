@@ -138,9 +138,9 @@ public class FigureRenderer implements GLEventListener {
         for (Axes glPlot : glPlots) {
             glPlot.getRenderer().reshape(drawable, 0, 0, this.width, this.height);
         }
-        this.updateSharedTitleTopSpace(glPlots);
-        this.updateSharedTightInsets(glPlots);
-        this.updateSharedTitleShrink(glPlots);
+        updateSharedTitleTopSpace(glPlots, this.width, this.height);
+        updateSharedTightInsets(glPlots, this.width, this.height);
+        updateSharedTitleShrink(glPlots, this.width, this.height);
         for (Axes glPlot : glPlots) {
             glPlot.getRenderer().reshape(drawable, 0, 0, this.width, this.height);
             // The chart has already cleared the shared color buffer.  Clearing
@@ -202,7 +202,7 @@ public class FigureRenderer implements GLEventListener {
      * Overlaid axes at the same position and all subplot siblings must reserve
      * the same title band even when only one of them has a title.
      */
-    private void updateSharedTitleTopSpace(List<Axes> plots) {
+    private static void updateSharedTitleTopSpace(List<Axes> plots, int width, int height) {
         int n = plots.size();
         if (n == 0) {
             return;
@@ -216,7 +216,7 @@ public class FigureRenderer implements GLEventListener {
             boolean[] titled = new boolean[n];
             java.util.Map<String, Float> group = new java.util.HashMap<>();
             java.awt.geom.Rectangle2D area = new java.awt.geom.Rectangle2D.Double(
-                    0, 0, Math.max(1, this.width), Math.max(1, this.height));
+                    0, 0, Math.max(1, width), Math.max(1, height));
             for (int i = 0; i < n; i++) {
                 Axes p = plots.get(i);
                 spaces[i] = p.getRenderer().getTitleTopSpace(g);
@@ -253,13 +253,13 @@ public class FigureRenderer implements GLEventListener {
      * on different sides, so use the union of the tight insets for each group.
      * Ordinary independent axes keep their own measured inset.
      */
-    private void updateSharedTightInsets(List<Axes> plots) {
+    private static void updateSharedTightInsets(List<Axes> plots, int width, int height) {
         java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(1, 1,
                 java.awt.image.BufferedImage.TYPE_INT_ARGB);
         java.awt.Graphics2D g = image.createGraphics();
         try {
             java.awt.geom.Rectangle2D area = new java.awt.geom.Rectangle2D.Double(
-                    0, 0, Math.max(1, this.width), Math.max(1, this.height));
+                    0, 0, Math.max(1, width), Math.max(1, height));
             int n = plots.size();
             String[] keys = new String[n];
             java.util.Map<String, Margin> group = new java.util.HashMap<>();
@@ -308,9 +308,9 @@ public class FigureRenderer implements GLEventListener {
      * subplot.  A per-axis shrink would make the titled panel shorter than its
      * untitled neighbours even though their configured positions are equal.
      */
-    private void updateSharedTitleShrink(List<Axes> plots) {
+    private static void updateSharedTitleShrink(List<Axes> plots, int width, int height) {
         java.awt.geom.Rectangle2D area = new java.awt.geom.Rectangle2D.Double(
-                0, 0, Math.max(1, this.width), Math.max(1, this.height));
+                0, 0, Math.max(1, width), Math.max(1, height));
         for (Axes p : plots) {
             p.setSharedTitleShrink(-1.0f);
         }
@@ -336,6 +336,32 @@ public class FigureRenderer implements GLEventListener {
                     p.setSharedTitleShrink(shared);
                 }
             }
+        }
+    }
+
+    /**
+     * Lay out a figure for Java2D rendering.  This is the GL-free equivalent
+     * of the measuring passes performed in {@link #display}; titles, twin
+     * axes and subplot siblings therefore share the same boxes and margins
+     * whether the frame is rendered by JOGL or by the Java2D renderers.
+     *
+     * @param plots Axes plots to lay out
+     * @param width Canvas width in Java2D pixels
+     * @param height Canvas height in Java2D pixels
+     */
+    public static void layoutJava2D(List<Axes> plots, int width, int height) {
+        if (plots == null || plots.isEmpty()) {
+            return;
+        }
+        for (Axes plot : plots) {
+            plot.resetDpiScaleForJava2D();
+            plot.getRenderer().layout(width, height);
+        }
+        updateSharedTitleTopSpace(plots, width, height);
+        updateSharedTightInsets(plots, width, height);
+        updateSharedTitleShrink(plots, width, height);
+        for (Axes plot : plots) {
+            plot.getRenderer().layout(width, height);
         }
     }
 

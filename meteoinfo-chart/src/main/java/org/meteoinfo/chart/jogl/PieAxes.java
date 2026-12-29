@@ -111,6 +111,11 @@ public class PieAxes extends Axes {
         return new PieAxesRenderer(this);
     }
 
+    @Override
+    protected AxesJava2DRenderer createJava2DRenderer() {
+        return new PieAxesJava2DRenderer(this);
+    }
+
     /**
      * Constructor
      */

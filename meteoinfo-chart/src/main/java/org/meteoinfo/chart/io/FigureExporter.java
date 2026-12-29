@@ -9,6 +9,7 @@ import org.freehep.graphics2d.VectorGraphics;
 import org.freehep.graphicsio.emf.EMFGraphics2D;
 import org.freehep.graphicsio.ps.PSGraphics2D;
 import org.meteoinfo.chart.Figure;
+import org.meteoinfo.chart.jogl.JOGLUtil;
 
 import javax.imageio.ImageIO;
 import java.awt.Dimension;
@@ -22,8 +23,9 @@ import java.util.Locale;
 
 /**
  * Export a {@link Figure} to raster or vector formats.  EPS, PS, PDF and EMF
- * are written through Java2D so that 2-D graphics remain vector data.  A JOGL
- * 3-D axes is embedded as its last framebuffer snapshot.
+ * are written through Java2D so that 2-D graphics remain vector data.  Figures
+ * containing 3-D/Earth axes fall back to a JOGL-rendered raster image, because
+ * those axes rely on GPU shaders that Java2D cannot reproduce.
  *
  * @author MeteoInfo
  */
@@ -56,6 +58,23 @@ public final class FigureExporter {
         }
     }
 
+    /**
+     * Draw the figure through the Java2D renderers when it contains only
+     * 2-D/legacy plots.  Otherwise embed a JOGL-rendered raster image.
+     */
+    public static void draw(Figure figure, Graphics2D g, int width, int height)
+            throws IOException {
+        if (figure.isJava2DCapable()) {
+            figure.drawJava2D(g, new Rectangle2D.Double(0, 0, width, height));
+            return;
+        }
+        BufferedImage image = JOGLUtil.paintViewImage(figure, width, height);
+        if (image == null) {
+            throw new IOException("JOGL could not render the 3-D figure for export");
+        }
+        g.drawImage(image, 0, 0, null);
+    }
+
     private static void writePostScript(Figure figure, File file, int width, int height)
             throws IOException {
         VectorGraphics g = new PSGraphics2D(file, new Dimension(width, height));
@@ -63,7 +82,7 @@ public final class FigureExporter {
         try {
             g.startExport();
             started = true;
-            figure.draw(g, new Rectangle2D.Double(0, 0, width, height));
+            draw(figure, g, width, height);
         } finally {
             if (started) {
                 g.endExport();
@@ -82,7 +101,7 @@ public final class FigureExporter {
             PdfTemplate template = cb.createTemplate(width, height);
             Graphics2D g2 = new PdfGraphics2D(template, width, height, true);
             try {
-                figure.draw(g2, new Rectangle2D.Double(0, 0, width, height));
+                draw(figure, g2, width, height);
             } finally {
                 g2.dispose();
             }
@@ -101,7 +120,7 @@ public final class FigureExporter {
         try {
             g.startExport();
             started = true;
-            figure.draw(g, new Rectangle2D.Double(0, 0, width, height));
+            draw(figure, g, width, height);
         } finally {
             if (started) {
                 g.endExport();
@@ -115,7 +134,7 @@ public final class FigureExporter {
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
         try {
-            figure.draw(g, new Rectangle2D.Double(0, 0, width, height));
+            draw(figure, g, width, height);
         } finally {
             g.dispose();
         }

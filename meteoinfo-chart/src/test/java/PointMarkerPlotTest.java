@@ -83,22 +83,22 @@ public class PointMarkerPlotTest {
         drawable.addGLEventListener(new GLEventListener() {
             @Override
             public void init(GLAutoDrawable d) {
-                plot.init(d);
+                plot.getRenderer().init(d);
             }
 
             @Override
             public void dispose(GLAutoDrawable d) {
-                plot.dispose(d);
+                plot.getRenderer().dispose(d);
             }
 
             @Override
             public void display(GLAutoDrawable d) {
-                plot.display(d);
+                plot.getRenderer().display(d);
             }
 
             @Override
             public void reshape(GLAutoDrawable d, int x, int y, int w, int h) {
-                plot.reshape(d, x, y, w, h);
+                plot.getRenderer().reshape(d, x, y, w, h);
             }
         });
         drawable.display();

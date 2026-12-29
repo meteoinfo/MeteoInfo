@@ -1489,7 +1489,7 @@ class Axes(object):
                     panel.display()
                 except Exception:
                     pass
-        p = self._axes.dataToScreen(x, y, z)
+        p = self._axes.getRenderer().dataToScreen(x, y, z)
         return p.x, p.y
 
     def grid(self, b=None, **kwargs):
@@ -7950,7 +7950,7 @@ class MapAxes(Axes):
         :param bbox: (*dict*) Bounding box properties.
         """
         from org.meteoinfo.chart import ChartScaleBar
-        sb = ChartScaleBar(self._axes.getOverlayMapPlot())
+        sb = ChartScaleBar(self._axes.getRenderer().getOverlayMapPlot())
         sb.setX(x)
         sb.setY(y)
         bartype = kwargs.pop('bartype', None)
@@ -8016,7 +8016,7 @@ class MapAxes(Axes):
         :param bbox: (*dict*) Bounding box properties.
         """
         from org.meteoinfo.chart import ChartNorthArrow
-        cna = ChartNorthArrow(self._axes.getOverlayMapPlot())
+        cna = ChartNorthArrow(self._axes.getRenderer().getOverlayMapPlot())
         cna.setX(x)
         cna.setY(y)
         linewidth = kwargs.pop('linewidth', None)

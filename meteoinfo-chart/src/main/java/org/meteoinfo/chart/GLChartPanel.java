@@ -832,9 +832,9 @@ public class GLChartPanel extends GLJPanel implements IChartPanel{
                         //matches the rectangle also with HiDPI scaling,
                         //inverted axes or an in-plane rotation.
                         Axes glPlot = (Axes) plot;
-                        java.awt.geom.Point2D dp1 = glPlot.screenToData(
+                        java.awt.geom.Point2D dp1 = glPlot.getRenderer().screenToData(
                                 mouseDownPoint.x, mouseDownPoint.y);
-                        java.awt.geom.Point2D dp2 = glPlot.screenToData(
+                        java.awt.geom.Point2D dp2 = glPlot.getRenderer().screenToData(
                                 mouseLastPos.x, mouseLastPos.y);
                         if (dp1 != null && dp2 != null) {
                             Extent ext = glPlot.getDrawExtent();

@@ -555,7 +555,11 @@ public class Figure {
             return;
         }
 
-        if (this.plots.size() > 0) {
+        //Snapshot the list: a script thread can add/remove plots while the
+        //EDT is repainting.  Iterating the live list would throw a
+        //ConcurrentModificationException and abort the frame.
+        List<Plot> plots = new ArrayList<>(this.plots);
+        if (plots.size() > 0) {
             //GL axes are laid out by the GL renderer during reshape, where the
             //HiDPI surface scale is known and the areas are kept in device
             //pixels. Re-running the Java2D layout here would recompute the
@@ -564,7 +568,7 @@ public class Figure {
             //to the colorbar on HiDPI screens.
             boolean glLayout = this.containsGLPlot();
             Margin shrink = glLayout ? null : this.getPlotsShrink(g, plotArea);
-            for (Plot plot : this.plots) {
+            for (Plot plot : plots) {
                 plot.setAntiAlias(this.antialias);
                 plot.setSymbolAntiAlias(this.symbolAntialias);
                 if (!glLayout && plot.isOuterPosActive()){
@@ -585,7 +589,7 @@ public class Figure {
                     } else {
                         //The GL frame is rendered by JOGL: draw only the 2-D map
                         //annotations (scale bar / north arrow) over it
-                        ((Axes) plot).drawOverlay(g, area);
+                        ((Axes) plot).getRenderer().drawOverlay(g, area);
                     }
                 } else {
                     plot.draw(g, area);

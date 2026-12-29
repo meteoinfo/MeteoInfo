@@ -1480,16 +1480,24 @@ class Axes(object):
         #current layout, otherwise a position or limit change made after the
         #last repaint would not be taken into account.
         figure = self._figure
+        use_java2d = (figure is not None and figure.isJava2D()
+                      and figure.isJava2DCapable())
         if not figure is None:
             panel = None
             if hasattr(figure, '_get_panel'):
                 panel = figure._get_panel()
             if not panel is None:
                 try:
-                    panel.display()
+                    if use_java2d:
+                        panel.paintGraphics()
+                    else:
+                        panel.display()
                 except Exception:
                     pass
-        p = self._axes.getRenderer().dataToScreen(x, y, z)
+        if use_java2d:
+            p = self._axes.getJava2DRenderer().dataToScreen(x, y, z)
+        else:
+            p = self._axes.getRenderer().dataToScreen(x, y, z)
         return p.x, p.y
 
     def grid(self, b=None, **kwargs):
@@ -7950,7 +7958,11 @@ class MapAxes(Axes):
         :param bbox: (*dict*) Bounding box properties.
         """
         from org.meteoinfo.chart import ChartScaleBar
-        sb = ChartScaleBar(self._axes.getRenderer().getOverlayMapPlot())
+        fig = self._figure
+        if fig is not None and fig.isJava2D() and fig.isJava2DCapable():
+            sb = ChartScaleBar(self._axes.getJava2DRenderer().getOverlayMapPlot())
+        else:
+            sb = ChartScaleBar(self._axes.getRenderer().getOverlayMapPlot())
         sb.setX(x)
         sb.setY(y)
         bartype = kwargs.pop('bartype', None)
@@ -8016,7 +8028,11 @@ class MapAxes(Axes):
         :param bbox: (*dict*) Bounding box properties.
         """
         from org.meteoinfo.chart import ChartNorthArrow
-        cna = ChartNorthArrow(self._axes.getRenderer().getOverlayMapPlot())
+        fig = self._figure
+        if fig is not None and fig.isJava2D() and fig.isJava2DCapable():
+            cna = ChartNorthArrow(self._axes.getJava2DRenderer().getOverlayMapPlot())
+        else:
+            cna = ChartNorthArrow(self._axes.getRenderer().getOverlayMapPlot())
         cna.setX(x)
         cna.setY(y)
         linewidth = kwargs.pop('linewidth', None)

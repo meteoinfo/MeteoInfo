@@ -70,6 +70,11 @@ public class EarthAxes extends Axes {
         return new EarthAxesRenderer(this);
     }
 
+    @Override
+    protected AxesJava2DRenderer createJava2DRenderer() {
+        return new EarthAxesJava2DRenderer(this);
+    }
+
     /**
      * Get the geographic data extent used for the Earth axis ticks.
      *

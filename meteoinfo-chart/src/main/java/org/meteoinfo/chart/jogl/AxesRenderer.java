@@ -422,9 +422,16 @@ public class AxesRenderer implements GLEventListener {
         }
     }
 
-    @Override
-    public void reshape(GLAutoDrawable drawable, int x, int y, int width, int height) {
-        this.updateSurfaceScale(drawable);
+    /**
+     * Lay out the axes without an OpenGL context.  This computes the same
+     * plot position, tight inset and render area as {@link #reshape}, and is
+     * used by the Java2D renderer and by vector export, where no GL drawable
+     * is available.
+     *
+     * @param width Canvas width
+     * @param height Canvas height
+     */
+    public void layout(int width, int height) {
         this.lastWidth = width;
         this.lastHeight = height <= 0 ? 1 : height;
         //Refresh the transform for the current 2-D/3-D view mode: 2-D equal
@@ -543,6 +550,14 @@ public class AxesRenderer implements GLEventListener {
         this.plot.renderArea = renderArea;
         this.plot.width = (int) renderArea.getWidth();
         this.plot.height = (int) renderArea.getHeight();
+    }
+
+    @Override
+    public void reshape(GLAutoDrawable drawable, int x, int y, int width, int height) {
+        this.updateSurfaceScale(drawable);
+        this.layout(width, height);
+        Rectangle2D renderArea = this.plot.renderArea;
+        Rectangle2D dataArea = this.dataArea;
 
         final GL2 gl = drawable.getGL().getGL2();
         if (height <= 0) {
@@ -3270,7 +3285,18 @@ public class AxesRenderer implements GLEventListener {
             isDraw = this.intersectsDrawExtent(graphic.getExtent());
 
         if (isDraw) {
-            MultiLineString shape = (MultiLineString) graphic.getGeometry();
+            Geometry geometry = graphic.getGeometry();
+            boolean isCurve = geometry.getGeometryType() == GeometryType.CURVE_LINE;
+            MultiLineString shape;
+            if (geometry instanceof MultiLineString) {
+                shape = (MultiLineString) geometry;
+            } else if (geometry instanceof LineString) {
+                //A single LineString (including a one-element graphic
+                //collection) still goes through the multi-line drawing path.
+                shape = new MultiLineString(new LineString[]{(LineString) geometry});
+            } else {
+                return;
+            }
             ColorBreak cb = graphic.getLegendBreak();
             if (cb.getBreakType() == BreakTypes.COLOR_BREAK_COLLECTION) {
                 ColorBreakCollection cbc = (ColorBreakCollection) cb;
@@ -3299,7 +3325,6 @@ public class AxesRenderer implements GLEventListener {
                 gl.glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
                 gl.glLineWidth(pb.getWidth() * this.plot.dpiScale);
                 this.applyLegendLineStipple(gl, lineStyle);
-                boolean isCurve = shape.getGeometryType() == GeometryType.CURVE_LINE;
                 for (LineString line : shape.getPolylines()) {
                     java.util.List<Coordinate> ps = this.getLineCoordinates(line, isCurve);
                     gl.glBegin(GL2.GL_LINE_STRIP);

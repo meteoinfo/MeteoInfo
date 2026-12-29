@@ -41,6 +41,11 @@ public class MapAxes extends Axes {
         return new MapAxesRenderer(this);
     }
 
+    @Override
+    protected AxesJava2DRenderer createJava2DRenderer() {
+        return new MapAxesJava2DRenderer(this);
+    }
+
     /**
      * Constructor
      */

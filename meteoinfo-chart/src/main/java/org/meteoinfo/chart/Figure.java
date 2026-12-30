@@ -1,6 +1,6 @@
 package org.meteoinfo.chart;
 
-import org.meteoinfo.chart.jogl.Axes;
+import org.meteoinfo.chart.axes.Axes;
 import org.meteoinfo.chart.geo.MapPlot;
 import org.meteoinfo.chart.graphic.Graphic;
 import org.meteoinfo.chart.graphic.GraphicCollection;

@@ -1,26 +1,16 @@
 package org.meteoinfo.chart.render.jogl;
 
-import com.jogamp.common.nio.Buffers;
 import com.jogamp.opengl.GL;
 import com.jogamp.opengl.GL2;
 import com.jogamp.opengl.util.GLBuffers;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
-import org.meteoinfo.chart.graphic.Graphic;
-import org.meteoinfo.chart.graphic.GraphicCollection;
 import org.meteoinfo.chart.graphic.ParticleGraphics;
-import org.meteoinfo.chart.graphic.sphere.Sphere;
-import org.meteoinfo.chart.jogl.Program;
-import org.meteoinfo.chart.jogl.Transform;
-import org.meteoinfo.chart.jogl.Utils;
-import org.meteoinfo.geometry.Coordinate;
-import org.meteoinfo.geometry.Point;
-import org.meteoinfo.geometry.legend.PointBreak;
-import org.meteoinfo.math.Matrix4f;
+import org.meteoinfo.chart.axes.Program;
+import org.meteoinfo.chart.axes.Transform;
+import org.meteoinfo.chart.axes.Utils;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 

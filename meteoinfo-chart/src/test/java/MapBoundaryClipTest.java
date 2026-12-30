@@ -4,7 +4,7 @@ import com.jogamp.opengl.GLOffscreenAutoDrawable;
 import com.jogamp.opengl.GLProfile;
 import com.jogamp.opengl.GL2;
 import com.jogamp.common.nio.Buffers;
-import org.meteoinfo.chart.jogl.MapAxes;
+import org.meteoinfo.chart.axes.MapAxes;
 import org.meteoinfo.projection.ProjectionInfo;
 import org.meteoinfo.projection.info.LambertConformalConic;
 import org.locationtech.proj4j.CRSFactory;

@@ -1,7 +1,7 @@
 import org.meteoinfo.chart.Figure;
 import org.meteoinfo.chart.GLChartPanel;
 import org.meteoinfo.chart.MouseMode;
-import org.meteoinfo.chart.jogl.Axes;
+import org.meteoinfo.chart.axes.Axes;
 import org.meteoinfo.chart.graphic.VolumeGraphic;
 import org.meteoinfo.chart.render.jogl.RayCastingType;
 

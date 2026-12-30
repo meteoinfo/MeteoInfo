@@ -3,7 +3,7 @@ import org.meteoinfo.chart.Figure;
 import org.meteoinfo.chart.GLChartPanel;
 import org.meteoinfo.chart.graphic.Graphic;
 import org.meteoinfo.chart.graphic.PointGraphicCollection;
-import org.meteoinfo.chart.jogl.Axes;
+import org.meteoinfo.chart.axes.Axes;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.Point;

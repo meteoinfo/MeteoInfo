@@ -6,7 +6,7 @@ import com.jogamp.opengl.GLOffscreenAutoDrawable;
 import com.jogamp.opengl.GLProfile;
 import org.meteoinfo.chart.graphic.Graphic;
 import org.meteoinfo.chart.graphic.GraphicCollection;
-import org.meteoinfo.chart.jogl.EarthAxes;
+import org.meteoinfo.chart.axes.EarthAxes;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.LineString;
 import org.meteoinfo.geometry.legend.StreamlineBreak;

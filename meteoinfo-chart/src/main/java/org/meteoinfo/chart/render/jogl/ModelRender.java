@@ -1,23 +1,13 @@
 package org.meteoinfo.chart.render.jogl;
 
 import com.jogamp.common.nio.Buffers;
-import com.jogamp.opengl.GL;
 import com.jogamp.opengl.GL2;
-import com.jogamp.opengl.util.GLBuffers;
 import com.jogamp.opengl.util.texture.awt.AWTTextureIO;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
 import org.meteoinfo.chart.graphic.*;
-import org.meteoinfo.chart.jogl.Program;
-import org.meteoinfo.chart.jogl.Transform;
-import org.meteoinfo.chart.jogl.Utils;
-import org.meteoinfo.geometry.legend.PolygonBreak;
 
 import java.nio.FloatBuffer;
-import java.nio.IntBuffer;
-
-import static com.jogamp.opengl.GL.GL_TEXTURE_2D;
 
 public class ModelRender extends MeshRender {
 

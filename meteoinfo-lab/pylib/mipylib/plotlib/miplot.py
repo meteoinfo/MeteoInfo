@@ -9,7 +9,7 @@
 from javax.swing import WindowConstants
 from org.meteoinfo.chart import Location, GLChartPanel
 from org.meteoinfo.chart.form import ChartForm
-from org.meteoinfo.chart.jogl import JOGLUtil
+from org.meteoinfo.chart.axes import JOGLUtil
 from org.meteoinfo.chart.plot import Plot2D, Plot3D
 from org.meteoinfo.chart.geo import MapPlot
 from org.meteoinfo.geometry.legend import LegendManage, LegendScheme, LegendType

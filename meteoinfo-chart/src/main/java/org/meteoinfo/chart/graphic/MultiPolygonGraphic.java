@@ -1,8 +1,8 @@
 package org.meteoinfo.chart.graphic;
 
 import org.joml.Vector3f;
-import org.meteoinfo.chart.jogl.Transform;
-import org.meteoinfo.chart.jogl.tessellator.TriangleTessellator;
+import org.meteoinfo.chart.axes.Transform;
+import org.meteoinfo.chart.axes.tessellator.TriangleTessellator;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.LinearRing;
 import org.meteoinfo.geometry.MultiPolygon;

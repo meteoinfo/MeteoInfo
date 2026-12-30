@@ -15,8 +15,8 @@ from org.meteoinfo.geometry import GeometryType, Extent
 from org.meteoinfo.geometry import Geometry, LineString, MultiLineString, Polygon, MultiPolygon
 from org.meteoinfo.chart.graphic import Graphic, GraphicCollection, ModelGraphic
 from org.meteoinfo.chart.graphic import GeoGraphicCollection as JGeoGraphicCollection
-from org.meteoinfo.chart.jogl import Axes as JAxes, GLForm, JOGLUtil
-from org.meteoinfo.chart.jogl import MapAxes as JMapAxes, EarthAxes as JEarthAxes, \
+from org.meteoinfo.chart.axes import Axes as JAxes, GLForm, JOGLUtil
+from org.meteoinfo.chart.axes import MapAxes as JMapAxes, EarthAxes as JEarthAxes, \
     PieAxes as JPolarAxes
 from org.meteoinfo.math.interpolate import InterpolationMethod
 from org.meteoinfo.image import ImageUtil

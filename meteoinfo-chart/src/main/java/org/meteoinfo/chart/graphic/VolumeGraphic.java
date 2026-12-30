@@ -1,6 +1,6 @@
 package org.meteoinfo.chart.graphic;
 
-import org.meteoinfo.chart.jogl.Transform;
+import org.meteoinfo.chart.axes.Transform;
 import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.colors.OpacityTransferFunction;
 import org.meteoinfo.chart.render.jogl.RayCastingType;

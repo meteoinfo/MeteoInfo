@@ -9,17 +9,10 @@ import com.jogamp.opengl.util.texture.awt.AWTTextureIO;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
-import org.meteoinfo.chart.graphic.PolygonGraphic;
-import org.meteoinfo.chart.graphic.PolygonGraphicCollection;
 import org.meteoinfo.chart.graphic.PolygonalGraphic;
-import org.meteoinfo.chart.jogl.Program;
-import org.meteoinfo.chart.jogl.Transform;
-import org.meteoinfo.chart.jogl.Utils;
-import org.meteoinfo.geometry.Coordinate;
-import org.meteoinfo.geometry.LinearRing;
-import org.meteoinfo.geometry.MultiPolygon;
-import org.meteoinfo.geometry.Polygon;
-import org.meteoinfo.geometry.legend.HatchStyle;
+import org.meteoinfo.chart.axes.Program;
+import org.meteoinfo.chart.axes.Transform;
+import org.meteoinfo.chart.axes.Utils;
 import org.meteoinfo.geometry.legend.PolygonBreak;
 
 import java.awt.BasicStroke;
@@ -27,7 +20,6 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 /**

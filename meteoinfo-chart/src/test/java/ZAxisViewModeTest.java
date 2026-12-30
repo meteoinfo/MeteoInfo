@@ -1,4 +1,4 @@
-import org.meteoinfo.chart.jogl.Axes;
+import org.meteoinfo.chart.axes.Axes;
 import org.meteoinfo.geometry.Extent;
 
 /**

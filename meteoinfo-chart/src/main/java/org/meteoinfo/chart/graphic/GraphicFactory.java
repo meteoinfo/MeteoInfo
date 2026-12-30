@@ -7,11 +7,10 @@ package org.meteoinfo.chart.graphic;
 
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.math4.legacy.analysis.BivariateFunction;
-import org.apache.commons.numbers.gamma.RegularizedGamma;
 import org.meteoinfo.chart.ChartText;
 import org.meteoinfo.chart.ChartText3D;
-import org.meteoinfo.chart.jogl.mc.CallbackMC;
-import org.meteoinfo.chart.jogl.mc.MarchingCubes;
+import org.meteoinfo.chart.axes.mc.CallbackMC;
+import org.meteoinfo.chart.axes.mc.MarchingCubes;
 import org.meteoinfo.chart.graphic.pipe.PipeShape;
 import org.meteoinfo.chart.shape.TextureShape;
 import org.meteoinfo.common.*;

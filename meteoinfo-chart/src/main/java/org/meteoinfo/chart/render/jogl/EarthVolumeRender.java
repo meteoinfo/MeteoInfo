@@ -5,9 +5,9 @@ import com.jogamp.opengl.GL2;
 import com.jogamp.opengl.util.GLBuffers;
 import org.joml.Vector3f;
 import org.meteoinfo.chart.graphic.VolumeGraphic;
-import org.meteoinfo.chart.jogl.Program;
-import org.meteoinfo.chart.jogl.SphericalTransform;
-import org.meteoinfo.chart.jogl.Utils;
+import org.meteoinfo.chart.axes.Program;
+import org.meteoinfo.chart.axes.SphericalTransform;
+import org.meteoinfo.chart.axes.Utils;
 import org.meteoinfo.geometry.Extent;
 
 import java.nio.Buffer;
@@ -400,8 +400,8 @@ public class EarthVolumeRender extends JOGLGraphicRender {
     }
 
     @Override
-    public void setTransform(org.meteoinfo.chart.jogl.Transform transform, boolean alwaysUpdateBuffers) {
-        super.setTransform((org.meteoinfo.chart.jogl.Transform) transform.clone());
+    public void setTransform(org.meteoinfo.chart.axes.Transform transform, boolean alwaysUpdateBuffers) {
+        super.setTransform((org.meteoinfo.chart.axes.Transform) transform.clone());
 
         if (alwaysUpdateBuffers) {
             // The GL context may have been recreated since the last frame, so the vertex

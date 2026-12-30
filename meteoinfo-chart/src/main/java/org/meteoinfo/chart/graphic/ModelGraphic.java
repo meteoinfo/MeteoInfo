@@ -1,7 +1,7 @@
 package org.meteoinfo.chart.graphic;
 
 import org.joml.Vector3f;
-import org.meteoinfo.chart.jogl.Transform;
+import org.meteoinfo.chart.axes.Transform;
 import org.meteoinfo.geometry.Extent;
 
 import java.util.List;

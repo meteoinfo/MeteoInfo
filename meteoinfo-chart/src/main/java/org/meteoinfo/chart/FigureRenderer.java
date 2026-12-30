@@ -6,9 +6,9 @@ import com.jogamp.opengl.GLEventListener;
 import com.jogamp.opengl.glu.GLU;
 import com.jogamp.opengl.util.awt.AWTGLReadBufferUtil;
 import com.jogamp.opengl.util.gl2.GLUT;
-import org.meteoinfo.chart.jogl.Axes;
-import org.meteoinfo.chart.jogl.AxesRenderer;
-import org.meteoinfo.chart.jogl.Program;
+import org.meteoinfo.chart.axes.Axes;
+import org.meteoinfo.chart.axes.AxesRenderer;
+import org.meteoinfo.chart.axes.Program;
 
 import java.util.List;
 

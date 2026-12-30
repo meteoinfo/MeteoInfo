@@ -2,8 +2,8 @@ package org.meteoinfo.chart.render.jogl;
 
 import com.jogamp.opengl.GL2;
 import org.joml.Matrix4f;
-import org.meteoinfo.chart.jogl.Lighting;
-import org.meteoinfo.chart.jogl.Transform;
+import org.meteoinfo.chart.axes.Lighting;
+import org.meteoinfo.chart.axes.Transform;
 import org.meteoinfo.chart.render.GraphicRender;
 
 import java.nio.IntBuffer;

@@ -20,7 +20,7 @@ import org.freehep.graphicsio.emf.EMFGraphics2D;
 import org.freehep.graphicsio.ps.PSGraphics2D;
 import org.meteoinfo.chart.geo.MapPlot;
 import org.meteoinfo.chart.io.FigureExporter;
-import org.meteoinfo.chart.jogl.*;
+import org.meteoinfo.chart.axes.*;
 import org.meteoinfo.chart.plot.*;
 import org.meteoinfo.chart.plot3d.Projector;
 import org.meteoinfo.geometry.Extent;

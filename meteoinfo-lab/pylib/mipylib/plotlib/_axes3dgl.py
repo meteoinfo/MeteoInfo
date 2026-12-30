@@ -13,8 +13,8 @@ from org.meteoinfo.geo.layer import LayerTypes
 from org.meteoinfo.geo.io import GraphicUtil
 from org.meteoinfo.geometry import GeometryType, Extent
 from org.meteoinfo.chart.graphic import Graphic, GraphicCollection, ModelGraphic
-from org.meteoinfo.chart.jogl import Axes as JOGLAxes, GLForm, JOGLUtil
-from org.meteoinfo.chart.jogl import MapAxes as JMapAxes, EarthAxes as JEarthAxes
+from org.meteoinfo.chart.axes import Axes as JOGLAxes, GLForm, JOGLUtil
+from org.meteoinfo.chart.axes import MapAxes as JMapAxes, EarthAxes as JEarthAxes
 from org.meteoinfo.math.interpolate import InterpolationMethod
 from org.meteoinfo.image import ImageUtil
 from org.meteoinfo.chart.transform import GeoTransform

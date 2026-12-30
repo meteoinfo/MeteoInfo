@@ -5,7 +5,7 @@ import org.meteoinfo.chart.graphic.LineGraphic;
 import org.meteoinfo.chart.graphic.LineGraphicCollection;
 import org.meteoinfo.chart.graphic.PointGraphic;
 import org.meteoinfo.chart.graphic.PointGraphicCollection;
-import org.meteoinfo.chart.jogl.Axes;
+import org.meteoinfo.chart.axes.Axes;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.Extent;
 import org.meteoinfo.geometry.LineString;

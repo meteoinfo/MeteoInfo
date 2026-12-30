@@ -9,7 +9,7 @@ import org.freehep.graphics2d.VectorGraphics;
 import org.freehep.graphicsio.emf.EMFGraphics2D;
 import org.freehep.graphicsio.ps.PSGraphics2D;
 import org.meteoinfo.chart.Figure;
-import org.meteoinfo.chart.jogl.JOGLUtil;
+import org.meteoinfo.chart.axes.JOGLUtil;
 
 import javax.imageio.ImageIO;
 import java.awt.Dimension;

@@ -6,7 +6,7 @@ import com.jogamp.opengl.GLProfile;
 import com.jogamp.opengl.GL2;
 import org.meteoinfo.chart.ChartColorBar;
 import org.meteoinfo.chart.LegendPosition;
-import org.meteoinfo.chart.jogl.Axes;
+import org.meteoinfo.chart.axes.Axes;
 import org.meteoinfo.chart.plot.PlotOrientation;
 import org.meteoinfo.geometry.colors.Normalize;
 import org.meteoinfo.geometry.legend.LegendManage;

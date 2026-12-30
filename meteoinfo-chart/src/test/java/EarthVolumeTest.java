@@ -6,7 +6,7 @@ import org.meteoinfo.chart.Figure;
 import org.meteoinfo.chart.MouseMode;
 import org.meteoinfo.chart.graphic.GraphicFactory;
 import org.meteoinfo.chart.graphic.VolumeGraphic;
-import org.meteoinfo.chart.jogl.EarthAxes;
+import org.meteoinfo.chart.axes.EarthAxes;
 import org.meteoinfo.chart.render.jogl.RayCastingType;
 import org.meteoinfo.common.colors.ColorMap;
 import org.meteoinfo.ndarray.Array;

@@ -4,9 +4,9 @@ import com.jogamp.common.nio.Buffers;
 import com.jogamp.opengl.GL2;
 import com.jogamp.opengl.util.GLBuffers;
 import org.meteoinfo.chart.graphic.VolumeGraphic;
-import org.meteoinfo.chart.jogl.Program;
-import org.meteoinfo.chart.jogl.Transform;
-import org.meteoinfo.chart.jogl.Utils;
+import org.meteoinfo.chart.axes.Program;
+import org.meteoinfo.chart.axes.Transform;
+import org.meteoinfo.chart.axes.Utils;
 
 import java.nio.Buffer;
 import java.nio.IntBuffer;

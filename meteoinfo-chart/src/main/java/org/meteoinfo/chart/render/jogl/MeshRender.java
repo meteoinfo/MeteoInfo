@@ -8,9 +8,9 @@ import com.jogamp.opengl.util.texture.Texture;
 import com.jogamp.opengl.util.texture.awt.AWTTextureIO;
 import org.meteoinfo.chart.graphic.MeshGraphic;
 import org.meteoinfo.chart.graphic.QuadMeshGraphic;
-import org.meteoinfo.chart.jogl.Program;
-import org.meteoinfo.chart.jogl.Transform;
-import org.meteoinfo.chart.jogl.Utils;
+import org.meteoinfo.chart.axes.Program;
+import org.meteoinfo.chart.axes.Transform;
+import org.meteoinfo.chart.axes.Utils;
 import org.meteoinfo.geometry.legend.PolygonBreak;
 
 import java.nio.FloatBuffer;

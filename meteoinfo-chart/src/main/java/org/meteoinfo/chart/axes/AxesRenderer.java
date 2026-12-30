@@ -3731,8 +3731,12 @@ public class AxesRenderer implements GLEventListener {
         double pxPerX = this.plot.getPositionArea().getWidth() / dw;
         double pxPerY = this.plot.getPositionArea().getHeight() / dh;
 
-        //Enlarge the arrows: twice the 2D size (windSpeed * size / 10 pixels)
-        double zoom = pb.getSize() / 10.0 * 2.0;
+        //Size the arrow in device pixels so its logical size stays the same on
+        //HiDPI surfaces.  The legacy 2-D size is windSpeed * size / 10 pixels;
+        //the previous hard-coded factor 2 made standard-DPI screens twice as
+        //large as intended while only approximating HiDPI scaling.
+        float dpiScale = this.plot.dpiScale > 0 ? this.plot.dpiScale : 1.0f;
+        double zoom = pb.getSize() / 10.0 * dpiScale;
         double len = arrow.length * zoom;
         double angle = arrow.angle + 180;
         if (angle >= 360) {
@@ -3741,12 +3745,12 @@ public class AxesRenderer implements GLEventListener {
         double rad = angle * Math.PI / 180;
         double dx = Math.sin(rad);
         double dy = Math.cos(rad);
-        float headLength = pb.getHeadLength() * 2;
-        float headWidth = pb.getHeadWidth() * 2;
+        float headLength = pb.getHeadLength() * dpiScale;
+        float headWidth = pb.getHeadWidth() * dpiScale;
         if (len <= headLength) {
             if (pb.isAutoScale()) {
-                if (len < 2) {
-                    len = 2;
+                if (len < 2 * dpiScale) {
+                    len = 2 * dpiScale;
                 }
                 headWidth = (float) (headWidth * len / headLength);
                 headLength = (float) len;
@@ -3764,7 +3768,8 @@ public class AxesRenderer implements GLEventListener {
         if (len > headLength) {
             //extend the shaft a little into the head so the line and the
             //filled head touch (no gap after rasterization)
-            double shaftLen = len - headLength + Math.min(2.5, headLength * 0.5);
+            double shaftLen = len - headLength
+                    + Math.min(2.5 * dpiScale, headLength * 0.5);
             gl.glLineWidth(Math.max(1f, pb.getWidth() * this.plot.dpiScale));
             gl.glBegin(GL2.GL_LINES);
             gl.glVertex3d(this.plot.transform.xRender(c.x), this.plot.transform.yRender(c.y), z);

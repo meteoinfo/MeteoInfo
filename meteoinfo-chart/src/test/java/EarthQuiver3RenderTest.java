@@ -7,7 +7,7 @@ import com.jogamp.opengl.GLProfile;
 import org.meteoinfo.chart.graphic.Graphic;
 import org.meteoinfo.chart.graphic.GraphicCollection;
 import org.meteoinfo.chart.graphic.GraphicFactory;
-import org.meteoinfo.chart.axes.EarthAxes;
+import org.meteoinfo.chart.jogl.EarthGLPlot;
 import org.meteoinfo.geometry.Coordinate;
 import org.meteoinfo.geometry.GeometryType;
 import org.meteoinfo.geometry.legend.LegendManage;
@@ -33,7 +33,7 @@ public class EarthQuiver3RenderTest {
             throw new IllegalStateException("Cannot create " + dir);
         }
 
-        final EarthAxes plot = new EarthAxes();
+        final EarthGLPlot plot = new EarthGLPlot();
         plot.setBackground(Color.WHITE);
         plot.setForeground(Color.BLACK);
         plot.setDrawBoundingBox(false);
@@ -93,22 +93,22 @@ public class EarthQuiver3RenderTest {
         drawable.addGLEventListener(new GLEventListener() {
             @Override
             public void init(GLAutoDrawable d) {
-                plot.getRenderer().init(d);
+                plot.init(d);
             }
 
             @Override
             public void dispose(GLAutoDrawable d) {
-                plot.getRenderer().dispose(d);
+                plot.dispose(d);
             }
 
             @Override
             public void display(GLAutoDrawable d) {
-                plot.getRenderer().display(d);
+                plot.display(d);
             }
 
             @Override
             public void reshape(GLAutoDrawable d, int x, int y, int w, int h) {
-                plot.getRenderer().reshape(d, x, y, w, h);
+                plot.reshape(d, x, y, w, h);
             }
         });
         drawable.display();

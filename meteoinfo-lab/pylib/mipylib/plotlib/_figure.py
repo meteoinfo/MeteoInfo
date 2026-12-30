@@ -7,17 +7,51 @@
 # -----------------------------------------------------
 
 from org.meteoinfo.chart import Figure as JFigure, GLChartPanel, Location, MouseMode, ChartText
+from java.awt import Font, GraphicsEnvironment
 
+from abc import ABCMeta, abstractmethod
 import plotutil
 from ._axes2d import Axes2D, PolarAxes2D
 from ._mapaxes import MapAxes2D
 from ._axes3d import Axes3D
 from ._axes import Axes, MapAxes, EarthAxes, PolarAxes
-from _figure2d import _FigureBase
 
-from java.awt import Font, GraphicsEnvironment
 
 __all__ = ['Figure']
+
+
+class _FigureBase(object):
+    """
+    Base class of figure.
+    """
+
+    __metaclass__ = ABCMeta
+
+    def __init__(self, interactive=False):
+        self._stale = True
+        self.interactive = interactive
+
+    @property
+    def stale(self):
+        """
+        Whether the artist is 'stale' and needs to be re-drawn for the output
+        to match the internal state of the artist.
+        """
+        return self._stale
+
+    @stale.setter
+    def stale(self, val):
+        self._stale = val
+
+        if val and self.interactive:
+            self.draw()
+
+    @abstractmethod
+    def draw(self):
+        """
+        Draw figure.
+        """
+        pass
 
 
 class Figure(JFigure, _FigureBase):

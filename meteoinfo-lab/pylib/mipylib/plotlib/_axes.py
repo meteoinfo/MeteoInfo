@@ -5802,7 +5802,7 @@ class Axes(object):
                         ls = plotutil.getlegendscheme([cnum], c.min(), c.max(), **kwargs)
                 else:
                     ls = plotutil.getlegendscheme([levels], c.min(), c.max(), **kwargs)
-                ls = plotutil.setlegendscheme_point(ls, **kwargs)
+                ls = plotutil.setlegendscheme_point(ls, marker=marker, **kwargs)
                 if isinstance(s, int):
                     for lb in ls.getLegendBreaks():
                         lb.setSize(s)

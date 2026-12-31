@@ -294,7 +294,7 @@ def getpointstyle(style):
     elif 'o' in style:
         pointStyle = PointStyle.CIRCLE
     elif '.' in style:
-        pointStyle = PointStyle.CIRCLE
+        pointStyle = PointStyle.DOT
     elif 'D' in style:
         pointStyle = PointStyle.DIAMOND
     elif '+' in style:

@@ -50,9 +50,6 @@ public class PointRender extends JOGLGraphicRender {
 
     /** Number of floats per marker vertex: x, y, z, r, g, b, a. */
     private static final int MARKER_STRIDE = 7;
-    /** At or below this device-pixel size a filled circle is drawn as a GL point. */
-    private static final float MAX_SIMPLE_POINT_SIZE = 4.0f;
-
     private static final Map<PointStyle, MarkerShape> MARKER_SHAPES = createMarkerShapes();
 
     private PuntalGraphic graphics;
@@ -76,12 +73,13 @@ public class PointRender extends JOGLGraphicRender {
     private float[] markerLineVertex;
     private int markerFillVertexCount;
     private int markerLineVertexCount;
-    /** Small filled circles use GL_POINTS instead of expanded triangles. */
+    /** DOT markers use GL_POINTS instead of expanded triangles. */
     private boolean usingSimplePoints;
     private float[] simplePointVertex;
     private int simplePointVertexCount;
     private float simplePointPixelSize;
     private FloatBuffer simplePointBuffer;
+    private float maxPointSize = -1.0f;
     private List<LineGroup> markerLineGroups = new ArrayList<>();
     private final float[] lastModelViewMatrix = new float[16];
     private final float[] lastProjectionMatrix = new float[16];
@@ -150,7 +148,7 @@ public class PointRender extends JOGLGraphicRender {
     /**
      * Set the extent used to clip the flat markers.
      *
-     * @param value Clip extent, usually the axes extent of the plot
+     * @param value Clip extent, usually the axes extent of the plot; null disables clipping
      */
     public void setClipExtent(Extent value) {
         if (value == null) {
@@ -415,7 +413,10 @@ public class PointRender extends JOGLGraphicRender {
             this.markerDirty = true;
         }
 
-        if (markerDirty || isCameraChanged()) {
+        //DOT points are stored in normalized data space and transformed by
+        //OpenGL, so a camera rotation does not require rebuilding their VBO.
+        boolean cameraChanged = isCameraChanged();
+        if (markerDirty || (cameraChanged && !this.usingSimplePoints)) {
             this.usingSimplePoints = buildSimplePointVertex();
             if (this.usingSimplePoints) {
                 if (this.simplePointVertexCount > 0) {
@@ -427,11 +428,11 @@ public class PointRender extends JOGLGraphicRender {
                 buildMarkerVertex();
                 uploadMarkerVertex();
             }
-            System.arraycopy(mvmatrix, 0, lastModelViewMatrix, 0, 16);
-            System.arraycopy(projmatrix, 0, lastProjectionMatrix, 0, 16);
-            System.arraycopy(viewport, 0, lastViewport, 0, 4);
             markerDirty = false;
         }
+        System.arraycopy(mvmatrix, 0, lastModelViewMatrix, 0, 16);
+        System.arraycopy(projmatrix, 0, lastProjectionMatrix, 0, 16);
+        System.arraycopy(viewport, 0, lastViewport, 0, 4);
 
         if (this.usingSimplePoints && this.simplePointVertexCount == 0) {
             return;
@@ -450,9 +451,10 @@ public class PointRender extends JOGLGraphicRender {
         if (cullEnabled) {
             gl.glDisable(GL.GL_CULL_FACE);
         }
-        // Marker vertices are given in normalized device coordinates, so the
-        // eye space clip planes of the plot do not apply to them. Disable the
-        // clip planes while the markers are drawn and restore them afterwards.
+        // General marker vertices are in NDC while GL_POINTS are in normalized
+        // data space transformed by the captured camera matrices.  In both
+        // cases the eye-space plot clip planes do not match, so disable them
+        // and rely on the extent culling already done for the snapshot.
         int[] clipPlanes = new int[]{GL2.GL_CLIP_PLANE0, GL2.GL_CLIP_PLANE1,
                 GL2.GL_CLIP_PLANE2, GL2.GL_CLIP_PLANE3, GL2.GL_CLIP_PLANE4,
                 GL2.GL_CLIP_PLANE5};
@@ -466,10 +468,18 @@ public class PointRender extends JOGLGraphicRender {
 
         gl.glMatrixMode(GL2.GL_PROJECTION);
         gl.glPushMatrix();
-        gl.glLoadIdentity();
+        if (this.usingSimplePoints) {
+            gl.glLoadMatrixf(this.projectionMatrix.get(Buffers.newDirectFloatBuffer(16)));
+        } else {
+            gl.glLoadIdentity();
+        }
         gl.glMatrixMode(GL2.GL_MODELVIEW);
         gl.glPushMatrix();
-        gl.glLoadIdentity();
+        if (this.usingSimplePoints) {
+            gl.glLoadMatrixf(this.modelViewMatrixR.get(Buffers.newDirectFloatBuffer(16)));
+        } else {
+            gl.glLoadIdentity();
+        }
 
         gl.glEnableClientState(GL2.GL_VERTEX_ARRAY);
         gl.glEnableClientState(GL2.GL_COLOR_ARRAY);
@@ -539,12 +549,13 @@ public class PointRender extends JOGLGraphicRender {
     }
 
     /**
-     * Build a one-vertex-per-point snapshot for tiny filled circles.  Expanding
-     * a 1-pixel circle into a 32-segment triangulated marker produces many
-     * millions of vertices for large scatter animations; GL_POINTS produces the
-     * same visible dot at a fraction of the CPU, memory and bandwidth cost.
+     * Build a one-vertex-per-point snapshot for DOT markers.  Coordinates are
+     * kept in normalized data space and the GPU applies the current camera and
+     * projection, so rotating the view does not rebuild the point VBO.
+     * GL_POINTS then draws the whole cloud with one draw call instead of
+     * expanding every DOT into triangulated marker geometry.
      *
-     * @return true when all points were eligible and the point snapshot was built
+     * @return true when all points are DOT markers and the snapshot was built
      */
     private boolean buildSimplePointVertex() {
         Graphic snapshot = (Graphic) this.graphics;
@@ -552,39 +563,48 @@ public class PointRender extends JOGLGraphicRender {
         if (n == 0) {
             return false;
         }
+        //A null clip extent means clipping is disabled. This is used when the
+        //axes clip plane is turned off, so graphics outside the axes extent
+        //must still be drawn.
         Extent cullExtent = this.clipExtent;
-        if (cullExtent == null && this.transform != null) {
-            cullExtent = this.transform.getExtent();
-        }
         int maxFloats = n * MARKER_STRIDE;
         float[] pointData = this.simplePointVertex;
         if (pointData == null || pointData.length < maxFloats) {
             pointData = new float[maxFloats];
         }
         int count = 0;
-        Vector4f clip = new Vector4f();
         Vector3f ndc = new Vector3f();
         java.awt.Color lastColor = null;
         float[] rgba = null;
         float pointPixelSize = -1.0f;
+        float pointSizeLimit = this.getMaxPointSize();
         for (int i = 0; i < n; i++) {
             Graphic graphic = snapshot.getGraphicN(i);
             if (!(graphic.getGeometry() instanceof Point)
                     || !(graphic.getLegendBreak() instanceof PointBreak)) {
                 return false;
             }
+
             PointBreak pb = (PointBreak) graphic.getLegendBreak();
-            if (pb.getMarkerType() != MarkerType.SIMPLE
-                    || pb.getStyle() != PointStyle.CIRCLE
-                    || !pb.isDrawFill() || pb.isDrawOutline() || pb.getColor() == null) {
+            boolean simpleRendering = false;
+            if (pb.getMarkerType() == MarkerType.SIMPLE && pb.getStyle() == PointStyle.DOT) {
+                if (pb.getStyle() == PointStyle.DOT) {
+                    simpleRendering = true;
+                } else if (pb.getStyle() == PointStyle.CIRCLE && pb.isDrawFill() &&
+                        !pb.isDrawOutline() && pb.getColor() != null) {
+                    simpleRendering = true;
+                }
+            }
+            if (!simpleRendering) {
                 return false;
             }
+
             float markerSize = pb.getSize() * this.dpiScale;
             if (!(markerSize > 0.0f) || Float.isNaN(markerSize)
                     || Float.isInfinite(markerSize)) {
                 continue;
             }
-            if (markerSize > MAX_SIMPLE_POINT_SIZE) {
+            if (markerSize > pointSizeLimit) {
                 return false;
             }
             if (pointPixelSize < 0.0f) {
@@ -614,27 +634,14 @@ public class PointRender extends JOGLGraphicRender {
                         this.transform.transform_y((float) yValue),
                         this.transform.transform_z((float) zValue));
             }
-            clip.set(ndc.x, ndc.y, ndc.z, 1.0f);
-            this.modelViewMatrixR.transform(clip);
-            this.projectionMatrix.transform(clip);
-            if (!(clip.w > 1.0e-6f)) {
-                continue;
-            }
-            float ndcX = clip.x / clip.w;
-            float ndcY = clip.y / clip.w;
-            float ndcZ = clip.z / clip.w;
-            if (Float.isNaN(ndcX) || Float.isNaN(ndcY) || Float.isNaN(ndcZ)
-                    || ndcZ < -1.0f || ndcZ > 1.0f) {
-                continue;
-            }
             java.awt.Color color = pb.getColor();
             if (lastColor == null || !lastColor.equals(color)) {
                 lastColor = color;
                 rgba = color.getRGBComponents(null);
             }
-            pointData[count++] = ndcX;
-            pointData[count++] = ndcY;
-            pointData[count++] = ndcZ;
+            pointData[count++] = ndc.x;
+            pointData[count++] = ndc.y;
+            pointData[count++] = ndc.z;
             pointData[count++] = rgba[0];
             pointData[count++] = rgba[1];
             pointData[count++] = rgba[2];
@@ -646,6 +653,22 @@ public class PointRender extends JOGLGraphicRender {
                 ? Math.max(1.0f, pointPixelSize) : 1.0f;
         this.pointNum = n;
         return true;
+    }
+
+    /**
+     * Get the driver-supported maximum GL point size.  A DOT marker larger
+     * than this cannot be represented faithfully by GL_POINTS and falls back
+     * to the general marker geometry.
+     *
+     * @return Maximum point size in pixels
+     */
+    private float getMaxPointSize() {
+        if (this.maxPointSize <= 0.0f) {
+            float[] range = new float[2];
+            this.gl.glGetFloatv(GL2.GL_POINT_SIZE_RANGE, range, 0);
+            this.maxPointSize = range[1] > 0.0f ? range[1] : 1.0f;
+        }
+        return this.maxPointSize;
     }
 
     /**
@@ -684,10 +707,8 @@ public class PointRender extends JOGLGraphicRender {
         }
         this.pointNum = gs.size();
         this.hasSpecialMarkers = false;
+        //A null clip extent means clipping is disabled (clip_plane=False).
         Extent cullExtent = this.clipExtent;
-        if (cullExtent == null && this.transform != null) {
-            cullExtent = this.transform.getExtent();
-        }
         for (Graphic graphic : gs) {
             if (!(graphic.getGeometry() instanceof Point)) {
                 continue;
@@ -777,7 +798,12 @@ public class PointRender extends JOGLGraphicRender {
                         addMarkerVertex(lineBuilder, ndcX, ndcY, ndcZ, ring, next, markerSize,
                                 cos, sin, outlineColor);
                     }
-                    addLineGroup(lineGroups, start, lineBuilder.size(), lineWidth);
+                    //LineGroup indices are vertex indices, while FloatBuilder
+                    //tracks float offsets.  Passing float offsets to
+                    //glDrawArrays makes it read past the line VBO and can
+                    //produce stray lines to the origin.
+                    addLineGroup(lineGroups, start / MARKER_STRIDE,
+                            lineBuilder.size() / MARKER_STRIDE, lineWidth);
                 }
             }
 
@@ -788,7 +814,8 @@ public class PointRender extends JOGLGraphicRender {
                             cos, sin, fillColor);
                     addMarkerVertex(lineBuilder, ndcX, ndcY, ndcZ, segment, 1, markerSize,
                             cos, sin, fillColor);
-                    addLineGroup(lineGroups, start, lineBuilder.size(), lineWidth);
+                    addLineGroup(lineGroups, start / MARKER_STRIDE,
+                            lineBuilder.size() / MARKER_STRIDE, lineWidth);
                 }
             }
         }

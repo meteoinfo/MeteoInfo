@@ -1516,7 +1516,7 @@ public class AxesRenderer implements GLEventListener {
                 lineRender.setTransform(this.plot.transform, this.plot.alwaysUpdateBuffers);
                 lineRender.setOrthographic(this.plot.orthographic);
                 lineRender.setLighting(this.plot.lighting);
-                lineRender.setClipExtent(this.getClipExtent());
+                lineRender.setClipExtent(this.plot.clipPlane ? this.getClipExtent() : null);
                 lineRender.updateMatrix();
                 lineRender.setRotateModelView(this.modelViewMatrixR);
                 lineRender.draw();
@@ -1529,7 +1529,7 @@ public class AxesRenderer implements GLEventListener {
             pointRender.setTransform(this.plot.transform, this.plot.alwaysUpdateBuffers);
             pointRender.setOrthographic(this.plot.orthographic);
             pointRender.setLighting(this.plot.lighting);
-            pointRender.setClipExtent(this.getClipExtent());
+            pointRender.setClipExtent(this.plot.clipPlane ? this.getClipExtent() : null);
             pointRender.updateMatrix();
             pointRender.setRotateModelView(this.modelViewMatrixR);
             pointRender.draw();

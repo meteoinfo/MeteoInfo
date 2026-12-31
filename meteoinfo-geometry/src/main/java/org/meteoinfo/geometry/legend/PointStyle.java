@@ -20,6 +20,7 @@ package org.meteoinfo.geometry.legend;
  */
 public enum PointStyle {
 
+    DOT,
     CIRCLE,
     SQUARE,
     UP_TRIANGLE,
